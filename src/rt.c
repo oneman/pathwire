@@ -11,6 +11,7 @@ int rt_on; char rt_name[256]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_l
 #ifndef PW_VULKAN
 int rt_start(void *x, uint32_t win, int must) { (void)x; (void)win; if (must) con_print("this pathwire was built without Vulkan"); return 0; }
 int rt_frame(int w, int h, int less, double ms, int show) { (void)w; (void)h; (void)less; (void)ms; (void)show; return 0; }
+double rt_less_cost(int from, int to) { (void)from; (void)to; return 1; }
 int rt_still(int w, int h, int show) { (void)w; (void)h; (void)show; return 0; }
 void rt_again(int w, int h) { (void)w; (void)h; }
 void rt_read(uint32_t *o, int s) { (void)o; (void)s; }
@@ -205,7 +206,7 @@ static int send_blue(void)
 #define NV ((M + 1) * (M + 1) + 4 * M)
 #define NTRI (2 * M * M + 8 * M)
 #define MAXSLOT 8192
-#define TREELEV 16                                                           /* from this fine on (76 m across) each tree is one of its own */
+#define TREELEV 15                                                           /* from this fine on (150 m across) each tree is one of its own */
 typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g; } Patch;
 #define NHASH 32768
 static Patch *hash[NHASH]; static int npatch, slots[MAXSLOT], nslot, frame; static Patch *show[MAXSLOT], *todo[MAXSLOT], *want[MAXSLOT]; static int nshow, ntodo, nwant, pending; static VkAccelerationStructureBuildSizesInfoKHR patch_size;
@@ -231,7 +232,7 @@ static void patch_build(Patch *p)
     double la = p->lat0 + p->dla * j / M, s = sin(la * RAD), c = cos(la * RAD), n = WGS_A / sqrt(1 - WGS_E2 * s * s);
     for (i = 0; i <= M; i++) { double lo = p->lon0 + p->dlo * i / M, h = ground(la, lo, res) + (g->roof ? canopy(la, lo, res, p->seg, p->nseg, clat, clon) : 0); V3 q = vsub(v3((n + h) * c * cl[i], (n + h) * c * sl[i], (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001); }
   }
-  p->skirt = fmin((hhi - hlo) * .15 + p->my * .001, p->my * .2); up = enu_at(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2).u; d = vmul(up, -p->skirt); p->rmax += p->skirt;
+  p->skirt = fmin((hhi - hlo) * .15 + p->my * .001, p->my * .2); if (g->roof) p->skirt = fmax(p->skirt, 28 * clampd((160 - res) / 80, 0, 1)); up = enu_at(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2).u; d = vmul(up, -p->skirt); p->rmax += p->skirt;
   for (i = 0; i < 4 * M; i++) { int e = i / M, x = i % M, at = e == 0 ? x : e == 1 ? x * (M + 1) + M : e == 2 ? M * (M + 1) + M - x : (M - x) * (M + 1); float *f = p->v[(M + 1) * (M + 1) + i]; const float *q = p->v[at]; f[0] = q[0] + d.x; f[1] = q[1] + d.y; f[2] = q[2] + d.z; }
   for (k = 0; k < 16; k++) {                                                 /* a ball round each sixteenth of it, for finding what is under the mouse */
     int x0 = (k & 3) * (M / 4), y0 = (k >> 2) * (M / 4), a = (y0 + M / 8) * (M + 1) + x0 + M / 8; float *b = p->ball[k], r = 0; memcpy(b, p->v[a], 12);
@@ -284,7 +285,7 @@ static int in_sight(int lev, int ix, int iy, double *px, int *seen)
   if (acos(clampd(vdot(eu, view.eyed) / (vlen(eu) * D), -1, 1)) > acos(clampd(R / D, 0, 1)) + .055 + r / R) return 0;
   x = vdot(c, view.r); y = vdot(c, view.u); z = vdot(c, view.f); *seen = z > -q && fabs(x) - z * tan_l < q * side_l && fabs(y) - z * tan_v < q * side_v;
   dist = fmax(vlen(c) - r, up * .9); *px = my * view.fy / dist * sqrt(clampd(up / dist, .15, 1)); if (!*seen) { if (view.eyealt > 2e5) return 0; *px *= .3; }
-  if (lev < TREELEV && lev > 8 && VAR(V_TREES) && dist < (*seen ? 1 : .25) * clampd(view.fy, 300, 1200)) *px = 1e9;          /* near enough to see single trees */
+  if (lev < TREELEV && lev > 8 && VAR(V_TREES) && dist < (*seen ? 1 : .25) * clampd(view.fy, 600, 1500)) *px = 1e9;          /* near enough to see single trees */
   return 1;
 }
 static double most; static int build_all;
@@ -648,7 +649,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (history) { memcpy(g.pr, last_.r, 36); memcpy(g.pk, last_.k, 16); memcpy(g.psize, last_.size, 8); f3(g.deye, fix_sub(&view.eye, &last_eye)); } else { memcpy(g.pr, g.r, 36); memcpy(g.pk, g.k, 16); memcpy(g.psize, g.size, 8); }
   f3(g.sun, view.sun); q = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); f3(g.sunu, q); f3(g.sunv, vcross(view.sun, q)); f3(g.up, enu_at(view.eyelat, view.eyelon).u); e = vnorm(v3(view.eyed.x, view.eyed.y, view.eyed.z * WGS_A / WGS_B)); f3(g.eyen, e);
   g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.frame = frames; g.n = history ? n : 0; g.mesh = M;
-  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - .5 * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
+  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - .58 * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }
   send_over(); wall_(); vkCmdResetQueryPool(cb, times, 2 * fi, 2); vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi); vkCmdFillBuffer(cb, fr[fi].holes.b, 0, 64, 0); wall_();
@@ -660,6 +661,8 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 }
 
 static const double SCALE[] = { 1, .85, .72, .6, .5, .42 };
+/* how much longer a frame takes at one sharpness than at another; about a fifth of it does not depend on that */
+double rt_less_cost(int from, int to) { double k = SCALE[to] / SCALE[from]; return .2 + .8 * k * k; }
 int rt_frame(int w, int h, int less, double ms, int show_) { double k = SCALE[less < 0 ? 0 : less > 5 ? 5 : less]; if (!rt_on || lost) return 0; rt_scale = k; stills = 0; frame_(w, h, clampd(ceil(w * k), 16, w), clampd(ceil(h * k), 16, h), 0, ms, show_); return pending; }
 int rt_still(int w, int h, int show_) { if (!rt_on || lost) return 0; rt_scale = 1; if (last_.size[0] != w || last_.size[1] != h || !history) stills = 0; frame_(w, h, w, h, stills, 20, show_); if (pending) stills = 0; else stills++; return stills; }
 void rt_again(int w, int h)                                                  /* the same picture with other writing on it */

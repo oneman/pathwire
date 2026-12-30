@@ -107,7 +107,7 @@ static void event(xcb_generic_event_t *ev)
    worked out and the last few frames fill in the rest; once nothing moves every pixel is, over and over, and averaged */
 static void rt_loop(int trace)
 {
-  double last = now(), t, dt, sharper = -9; int less = 0, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 };
+  double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 };
   while (!quit && !xcb_connection_has_error(xc)) {
     int moved; while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
@@ -116,7 +116,7 @@ static void rt_loop(int trace)
     if (moved || n < most || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
-      slow = rt_ms > 14.5 ? slow + 1 : 0; quick = less && rt_ms < 9.5 ? quick + 1 : 0;
+      slow = rt_ms > 14.5 ? slow + 1 : 0; quick = less && rt_ms * rt_less_cost(less, less - 1) < 14 ? quick + 1 : 0;
       if (slow > (rt_ms > 25 ? 1 : 5) && less < VAR(V_FAST)) { if (t - sharper < 4) patience = fmin(patience * 2, 1200); less++; slow = quick = 0; }
       if (quick > patience) { less--; quick = slow = 0; sharper = t; }
     } else if (n < most) { dirty &= ~2; n = rt_still(win_w, win_h, 1); }

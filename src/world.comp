@@ -123,28 +123,45 @@ float vnoise(double x, double y) {
   double fx = floor(x), fy = floor(y); uint i = uint(int64_t(fx)), j = uint(int64_t(fy)); float u = float(x - fx), v = float(y - fy); u = u * u * (3. - 2. * u); v = v * v * (3. - 2. * v);
   return mix(mix(hash2(i, j), hash2(i + 1u, j), u), mix(hash2(i, j + 1u), hash2(i + 1u, j + 1u), u), v);
 }
-vec2 dnoise(double x, double y) {              // which way it slopes
-  double fx = floor(x), fy = floor(y); uint i = uint(int64_t(fx)), j = uint(int64_t(fy)); float u = float(x - fx), v = float(y - fy), du = 6. * u * (1. - u), dv = 6. * v * (1. - v); u = u * u * (3. - 2. * u); v = v * v * (3. - 2. * v);
+// the same two in whole numbers, because a graphics card is slow at doubles: metres go in as 2^-20ths (fix_), k is how many
+// cells there are to a metre, and a cell comes out as 2^36
+const float FR = 1. / 16777216.;
+int64_t fix_(double x) { return int64_t(x * 1048576.0lf); }
+int64_t in_cells(int64_t x, float k) { return x * int64_t(int(k * 65536. + .5)); }
+void split(int64_t c, out uint i, out float u) { i = uint(int(c >> 36)); u = float(uint(c >> 12) & 0xffffffu) * FR; }
+float vnoise(int64_t x, int64_t y) {
+  uint i, j; float u, v; split(x, i, u); split(y, j, v); u = u * u * (3. - 2. * u); v = v * v * (3. - 2. * v);
+  return mix(mix(hash2(i, j), hash2(i + 1u, j), u), mix(hash2(i, j + 1u), hash2(i + 1u, j + 1u), u), v);
+}
+float vnoise(int64_t x, int64_t y, float k) { return vnoise(in_cells(x, k), in_cells(y, k)); }
+vec2 dnoise(int64_t x, int64_t y) {              // which way it slopes
+  uint i, j; float u, v; split(x, i, u); split(y, j, v); float du = 6. * u * (1. - u), dv = 6. * v * (1. - v); u = u * u * (3. - 2. * u); v = v * v * (3. - 2. * v);
   float a = hash2(i, j), b = hash2(i + 1u, j), c = hash2(i, j + 1u), d = hash2(i + 1u, j + 1u);
   return vec2(du * mix(b - a, d - c, v), dv * mix(c - a, d - b, u));
 }
+vec2 dnoise(int64_t x, int64_t y, float k) { return dnoise(in_cells(x, k), in_cells(y, k)); }
+float grit(int64_t x, int64_t y, float fp);
+float grit(double x, double y, float fp) { return grit(fix_(x), fix_(y), fp); }
 // octaves just coarser than a pixel, so there is always something to see
-float grit(double x, double y, float fp) {
-  float ex = floor(log2(fp * 2.5)) + 1., m = fp * 2.5 / exp2(ex), f = 1. / m - 1., n; double k = double(exp2(-ex));
-  n = (vnoise(x * k, y * k) - .5) * f; k *= .5; n += vnoise(x * k, y * k) - .5; k *= .5; n += vnoise(x * k, y * k) - .5; k *= .5; n += (vnoise(x * k, y * k) - .5) * (1. - f);
+float grit(int64_t x, int64_t y, float fp) {
+  float ex = floor(log2(fp * 2.5)) + 1., m = fp * 2.5 / exp2(ex), f = 1. / m - 1., n, k = exp2(-ex);
+  n = (vnoise(x, y, k) - .5) * f; k *= .5; n += vnoise(x, y, k) - .5; k *= .5; n += vnoise(x, y, k) - .5; k *= .5; n += (vnoise(x, y, k) - .5) * (1. - f);
   return n * 1.15;
 }
 
 // ------------------------------------------------------------------ the grids of height, water and cover: data.c again
 #define LY Layers(F.layers).v[id]
-float inside(int id, double x, double y) { if (LY.wrap != 0) return 1.; float e = float(min(min(x, double(LY.w) - x), min(y, double(LY.h) - y))); return clamp(e / 12., 0., 1.); }
+float inside(int id, int64_t x, int64_t y) { if (LY.wrap != 0) return 1.; float X = float(x) * FR, Y = float(y) * FR, e = min(min(X, float(LY.w) - X), min(Y, float(LY.h) - Y)); return clamp(e / 12., 0., 1.); }
 int mip_of(int id, float res) { return clamp(int(floor(log2(max(res * float(LY.per) / 111000., 1.)))), 0, LY.nmip - 1); }
 float tex1(uint64_t p, int i, bool hgt) {
   if (hgt) { uint w = U32(p).v[i >> 1]; return float(int(w << (16 - 16 * (i & 1))) >> 16); }
   return float((U32(p).v[i >> 2] >> (8 * (i & 3))) & 255u);
 }
-float bilin(int id, int m, double x, double y, bool hgt) {
-  int w = LY.mw[m], h = LY.mh[m]; double k = double(1. / float(1 << m)), X = x * k - .5lf, Y = y * k - .5lf, fx = floor(X), fy = floor(Y); int x0 = int(fx), y0 = int(fy), x1 = x0 + 1, y1 = y0 + 1; float tx = float(X - fx), ty = float(Y - fy);
+// a place on a layer in 2^-24ths of its finest grid
+int64_t col_(int id, double lo) { return int64_t((lo - LY.lon0) * (LY.per * 16777216.0lf)); }
+int64_t row_(int id, double la) { return int64_t((LY.lat1 - la) * (LY.per * 16777216.0lf)); }
+float bilin(int id, int m, int64_t x, int64_t y, bool hgt) {
+  int w = LY.mw[m], h = LY.mh[m]; int64_t X = (x >> m) - int64_t(8388608), Y = (y >> m) - int64_t(8388608); int x0 = int(X >> 24), y0 = int(Y >> 24), x1 = x0 + 1, y1 = y0 + 1; float tx = float(uint(X) & 0xffffffu) * FR, ty = float(uint(Y) & 0xffffffu) * FR;
   if (LY.wrap != 0) { x0 = (x0 % w + w) % w; x1 = (x1 % w + w) % w; } else { x0 = clamp(x0, 0, w - 1); x1 = clamp(x1, 0, w - 1); }
   y0 = clamp(y0, 0, h - 1); y1 = clamp(y1, 0, h - 1); uint64_t p = LY.mip[m];
   return mix(mix(tex1(p, y0 * w + x0, hgt), tex1(p, y0 * w + x1, hgt), tx), mix(tex1(p, y1 * w + x0, hgt), tex1(p, y1 * w + x1, hgt), tx), ty);
@@ -152,21 +169,30 @@ float bilin(int id, int m, double x, double y, bool hgt) {
 float sample_(int ids[4], double la, double lo, float res, bool hgt) {
   float have = 0., s = 0.;
   for (int k = 0; k < 4 && ids[k] >= 0 && have < 1.; k++) {
-    int id = ids[k]; double x = (lo - LY.lon0) * LY.per, y = (LY.lat1 - la) * LY.per; float w = inside(id, x, y); if (w <= 0.) continue;
+    int id = ids[k]; int64_t x = col_(id, lo), y = row_(id, la); float w = inside(id, x, y); if (w <= 0.) continue;
     w *= 1. - have; s += w * bilin(id, mip_of(id, res), x, y, hgt) * (hgt ? LY.scale : 1. / 255.); have += w;
   }
   return have > 0. ? s / have : 0.;
 }
-float finest(int ids[4], double la, double lo) {   // how many metres apart the finest heights here are
-  for (int k = 0; k < 4 && ids[k] >= 0; k++) { int id = ids[k]; if (inside(id, (lo - LY.lon0) * LY.per, (LY.lat1 - la) * LY.per) > 0.) return 111000. / float(LY.per); }
-  return 1e4;
+// how the ground rises to the east and to the north over a step each way: my, mx are how many metres a degree is
+vec2 slope_(int ids[4], double la, double lo, float res, float my, float mx) {
+  float have = 0.; vec2 s = vec2(0);
+  for (int k = 0; k < 4 && ids[k] >= 0 && have < 1.; k++) {
+    int id = ids[k]; int64_t x = col_(id, lo), y = row_(id, la); float w = inside(id, x, y), t; if (w <= 0.) continue; t = max(res, 111000. / float(LY.per)); w *= 1. - have; have += w;
+    int64_t dx = int64_t(t / mx * float(LY.per) * 16777216.), dy = int64_t(t / my * float(LY.per) * 16777216.); int m = mip_of(id, t);
+    s += w * LY.scale / (2. * t) * vec2(bilin(id, m, x + dx, y, true) - bilin(id, m, x - dx, y, true), bilin(id, m, x, y - dy, true) - bilin(id, m, x, y + dy, true));
+  }
+  return have > 0. ? s / have : s;
 }
 int cover_at(int ids[4], double la, double lo, float res) {
   for (int k = 0; k < 4 && ids[k] >= 0; k++) {
-    int id = ids[k]; double fx = (lo - LY.lon0) * LY.per, fy = (LY.lat1 - la) * LY.per; if (inside(id, fx, fy) < .5) continue;
+    int id = ids[k]; int64_t fx = col_(id, lo), fy = row_(id, la); if (inside(id, fx, fy) < .5) continue;
     int m = mip_of(id, res), w = LY.mw[m], h = LY.mh[m];
-    if (m == 0) { double a = fx * 2.7lf, b = fy * 2.7lf; fx += double((vnoise(a, b) - .5) * .9 + (vnoise(a * 3.1lf, b * 3.1lf) - .5) * .45); fy += double((vnoise(a + 91.0lf, b + 7.0lf) - .5) * .9 + (vnoise(a * 3.1lf + 17.0lf, b * 3.1lf) - .5) * .45); }
-    int x = int(floor(fx)) >> m, y = int(floor(fy)) >> m; if (LY.wrap != 0) x = (x % w + w) % w;
+    if (m == 0) {                                                   // edges between two kinds of ground wander, not follow the squares of the map
+      int64_t a = fx * int64_t(11059), b = fy * int64_t(11059), C = int64_t(1) << 36, a3 = a * int64_t(3) + (a >> 3), b3 = b * int64_t(3) + (b >> 3);
+      fx += int64_t(((vnoise(a, b) - .5) * .9 + (vnoise(a3, b3) - .5) * .45) * 16777216.); fy += int64_t(((vnoise(a + C * int64_t(91), b + C * int64_t(7)) - .5) * .9 + (vnoise(a3 + C * int64_t(17), b3) - .5) * .45) * 16777216.);
+    }
+    int x = int(fx >> (24 + m)), y = int(fy >> (24 + m)); if (LY.wrap != 0) x = (x % w + w) % w;
     return int(tex1(LY.mip[m], clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1), false));
   }
   return 0;
@@ -188,7 +214,7 @@ bool blocked(vec3 o, vec3 d, float t0, float t1) {
 }
 
 // ------------------------------------------------------------------ what a thing is like where a ray met it
-struct Surf { vec3 p, n, up, alb, own, f0; float rough, fp, lift, alt; int id; float thin; };   // f0: how much it mirrors head on; lift: how far off it to start the next ray
+struct Surf { vec3 p, n, g, up, alb, own, f0; float rough, fp, lift, alt; int id; float thin; };      // g: which way it faces without its fine bumps   // f0: how much it mirrors head on; lift: how far off it to start the next ray
 
 const uint COVER[12] = uint[12](0x8d9a76u, 0x3f5434u, 0x7d8456u, 0x84905au, 0xaea26cu, 0x9a958cu, 0xb9a98au, 0xf2f5f8u, 0x8a8a66u, 0x6a815cu, 0x466742u, 0x9aa386u);
 const float LINE_HW[10] = float[10](6.5, 5.5, 5., 4.2, 3.6, 3.2, 12., 0., 0., 1.5), LINE_PX[10] = float[10](1.1, .95, .75, .6, .5, .45, .55, .6, .45, .4), LINE_FAR[10] = float[10](1500., 300., 70., 40., 14., 9., 900., 6000., 500., 20.);
@@ -225,9 +251,10 @@ vec3 line_color(Seg g, float d, float along, float fp, out float a) {          /
 }
 
 // small waves: those a pixel can show tilt the water, the rest only blur what it mirrors
-vec3 waves(vec3 up, double X, double Y, float fp, out float rough) {
+int64_t turned(int64_t x, float k) { return x * int64_t(int(round(k * 65536.))); }
+vec3 waves(vec3 up, int64_t X, int64_t Y, float fp, out float rough) {
   vec2 s = vec2(0); float var = .0006, l = .11; vec3 e = normalize(vec3(-up.y, up.x, 1e-9)), n = cross(up, e);
-  for (int i = 0; i < 9; i++, l *= 1.93) { float a = .034, w = clamp(l / (fp * 2.5) - .6, 0., 1.); var += a * a * .55 * (1. - w * w); if (w > 0.) { float c = cos(float(i) * 2.4), q = sin(float(i) * 2.4); vec2 g = dnoise((X * double(c) + Y * double(q)) / double(l), (Y * double(c) - X * double(q)) / double(l * 1.7)); s += w * a * vec2(g.x * c - g.y * q * .6, g.x * q + g.y * c * .6); } }
+  for (int i = 0; i < 9; i++, l *= 1.93) { float a = .034, w = clamp(l / (fp * 2.5) - .6, 0., 1.); var += a * a * .55 * (1. - w * w); if (w > 0.) { float c = cos(float(i) * 2.4), q = sin(float(i) * 2.4); vec2 g = dnoise(turned(X, c / l) + turned(Y, q / l), turned(Y, c / (l * 1.7)) - turned(X, q / (l * 1.7))); s += w * a * vec2(g.x * c - g.y * q * .6, g.x * q + g.y * c * .6); } }
   rough = sqrt(2. * var); return normalize(up - e * s.x - n * s.y);
 }
 
@@ -244,38 +271,45 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     q -= 2 * M * M; int e = q >> 1; float x = (float(e % M) + ((q & 1) == 0 ? b.z : b.x + b.z * 0. + 0.)) / float(M); if ((q & 1) != 0) x = (float(e % M) + b.x + b.z) / float(M); e /= M;
     uv = e == 0 ? vec2(x, 0) : e == 1 ? vec2(1, x) : e == 2 ? vec2(1. - x, 1) : vec2(0, 1. - x);
   }
-  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; float wt, glow = 0., fp; int cls; vec3 gn = vec3(0);
+  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; int64_t IX = fix_(X), IY = fix_(Y); float wt, glow = 0., fp; int cls; vec3 gn = vec3(0);
   s.up = normalize(mix(mix(p.up[0], p.up[1], uv.x), mix(p.up[2], p.up[3], uv.x), uv.y)); s.lift = p.my / float(M) * .05 + s.fp * .5; s.id = 1;
   fp = s.fp * (.6 + .4 / max(-dot(d, s.up), .15)); s.alt = 0.;
   wt = p.wet < 2. ? p.wet : sample_(p.wl, la, lo, fp, false); vec3 east = normalize(vec3(-s.up.y, s.up.x, 1e-9)), north = cross(s.up, east);
   if (wt > .5) {
     float shoal = clamp((.8 - wt) * 2.2, 0., 1.) * (fp < 300. ? 1. : 0.); s.alb = mix(vec3(.006, .021, .030), vec3(.045, .075, .062), shoal) ; s.f0 = vec3(.02);
-    if (plain) { s.n = s.up; s.rough = .3; } else s.n = waves(s.up, X, Y, fp, s.rough);
-    s.id = 2; return;
+    if (plain) { s.n = s.up; s.rough = .3; } else s.n = waves(s.up, IX, IY, fp, s.rough);
+    s.id = 2; s.g = s.up; return;
   }
   {                                                                 // which way it leans, from the heights themselves
-    float step_ = max(max(fp, finest(p.hl, la, lo)), p.my / 256.); double dy = double(step_) / (p.my / p.dla), dx = double(step_) / max(double(p.mx) / p.dlo, 1e-6lf);
-    if (plain) s.n = s.up; else { vec2 g = vec2(0); for (int i = 0; i < 4; i++) { float q = (i & 1) == 0 ? 1. : -1.; g[i >> 1] += q * sample_(p.hl, i > 1 ? la + dy * double(q) : la, i > 1 ? lo : lo + dx * double(q), step_, true); } g *= F.relief / (2. * step_); s.n = normalize(s.up - east * g.x - north * g.y); }
+    if (plain) s.n = s.up; else { vec2 g = F.relief * slope_(p.hl, la, lo, max(fp, p.my / 256.), float(p.my / p.dla), max(float(p.mx / p.dlo), .001)); s.n = normalize(s.up - east * g.x - north * g.y); }
+    s.g = s.n;
   }
   cls = cover_at(p.cl, la, lo, fp); if (cls == 8) cls = 6; if (cls == 0 && abs(float(la)) > 62.) cls = 7;
   s.alb = lin(COVER[clamp(cls, 0, 11)]);
   if (p.roof != 0 && fp < 40.) {                                    // the side of a wood is wood, whatever the map says of the ground it stands on
     ivec2 c = ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
-    if (cls != 1 && dot(gn, s.n) < .9) { cls = 1; s.alb = lin(COVER[1]); }
+    if (cls != 1) {                                                 // so is all that stands clear of the ground
+      float z = dot(s.p, F.eyen), off_ = F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true);
+      if (dot(gn, s.n) < .9 || (dot(s.p, s.p) < 2.5e9 && off_ > 2.5 + p.my / float(M) * .03)) { cls = 1; s.alb = lin(COVER[1]); }
+    }
   }
-  if (cls == 1 && p.roof == 0) s.alb = mix(vec3(.060, .045, .027), s.alb, .25 + .5 * vnoise(X / 9.0lf, Y / 9.0lf));      // under the trees: old leaves
+  if (cls == 1 && p.roof == 0) s.alb = mix(vec3(.060, .045, .027), s.alb, .25 + .5 * vnoise(IX, IY, 1. / 9.0));      // under the trees: old leaves
   if (cls == 1 && p.roof != 0 && fp < 40.) {                        // the tops of them
     float w = 1. - smoothstep(4., 40., fp);
-    vec2 t = dnoise(X / 5.5lf, Y / 5.5lf) * .85 * (1. - smoothstep(1.2, 5., fp)) + dnoise(X / 1.9lf, Y / 1.9lf) * .5 * (1. - smoothstep(.4, 1.8, fp)); s.n = normalize(mix(s.n, gn, .7 * w) - east * t.x - north * t.y); s.lift = max(s.lift, 1.2 * w);
+    vec2 t = dnoise(IX, IY, 1. / 5.5) * .85 * (1. - smoothstep(1.2, 5., fp)) + dnoise(IX, IY, 1. / 1.9) * .5 * (1. - smoothstep(.4, 1.8, fp)); s.n = normalize(mix(s.n, gn, .7 * w) - east * t.x - north * t.y); s.lift = max(s.lift, 1.2 * w);
   }
-  if (cls == 5) { float k = max(fp * 3., 60.), g = vnoise(X / double(k), Y / double(k)); glow = .5 * g * g * clamp(fp / 400., .04, 1.); }
+  if (cls == 5 && F.moon > 0.) {                                    // street lights; from far off, how many there are
+    float k = exp2(ceil(log2(max(fp * 3., 60.)))), g = vnoise(X / double(k), Y / double(k)), a = .30 * g * g * clamp(fp / 300., .06, 1.), sm = smoothstep(12., 40., fp), pool = 0.;
+    if (sm < 1.) { double gx = X / 42.0lf, gy = Y / 42.0lf; int64_t ix = int64_t(floor(gx)), iy = int64_t(floor(gy)); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { uint a_ = uint(ix + int64_t(i)), b_ = uint(iy + int64_t(j)); vec2 e = (vec2(float(gx - floor(gx)), float(gy - floor(gy))) - vec2(i, j) - .2 - .6 * vec2(hash2(a_, b_), hash2(b_, a_ + 9u))) * 42.; float r2 = 6. + fp * fp * .5; pool += 25. / (r2 + 25.) * exp(-dot(e, e) / (r2 * 5.)) * step(.35, hash2(a_ + 5u, b_)); } }
+    glow = mix(pool * .30, a, sm);
+  }
   if (fp < 60. && !plain) {
-    float g = grit(X, Y, max(fp, .002)), k = cls == 1 ? .55 : cls == 5 ? .16 : .30;
-    if (cls == 1 && fp < 6.) s.alb *= .55 + .9 * (vnoise(X / 5.5lf, Y / 5.5lf) * .7 + vnoise(X / 2.2lf, Y / 2.2lf) * .3);
-    if (cls == 4 && fp < 8.) s.alb *= 1. + .10 * (vnoise(X / 1.5lf, Y / 90.0lf) - .5);
-    s.alb *= max(.3, 1. + k * g); if (cls == 3 || cls == 4) s.alb = mix(s.alb, lin(0xa39c62u) * (1. + .3 * g), clamp(vnoise(X / 37.0lf, Y / 37.0lf) * 1.3 - .5, 0., .6));
+    float g = grit(IX, IY, max(fp, .002)), k = cls == 1 ? .55 : cls == 5 ? .16 : .30;
+    if (cls == 1 && fp < 6.) s.alb *= .55 + .9 * (vnoise(IX, IY, 1. / 5.5) * .7 + vnoise(IX, IY, 1. / 2.2) * .3);
+    if (cls == 4 && fp < 8.) s.alb *= 1. + .10 * (vnoise(in_cells(IX, 1. / 1.5), in_cells(IY, 1. / 90.)) - .5);
+    s.alb *= max(.3, 1. + k * g); if (cls == 3 || cls == 4) s.alb = mix(s.alb, lin(0xa39c62u) * (1. + .3 * g), clamp(vnoise(IX, IY, 1. / 37.0) * 1.3 - .5, 0., .6));
     if (fp < .12 && cls != 7) {                                     // close up it is not flat: blades, clods, gravel
-      vec2 t = vec2(0); float l = max(fp * 2.2, .006); for (int i = 0; i < 3; i++, l *= 2.7) t += dnoise(X / double(l), Y / double(l)) * .30 * smoothstep(.45, .12, l);
+      vec2 t = vec2(0); float l = .007; for (int i = 0; i < 5; i++, l *= 2.7) if (l > fp * 2.) t += dnoise(IX, IY, 1. / l) * .34 * smoothstep(.5, .1, l) * smoothstep(2., 5., l / fp);
       s.n = normalize(s.n - (east * t.x + north * t.y));
     }
   }
@@ -388,13 +422,14 @@ void tree(inout Surf s, Hit h, vec3 d) {
   Cells CC = Cells(F.trees); Cell c = CC.v[h.id & 7]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
   vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, (h.id & 7) > 2 ? .62 : .55); mat3 m = mat3(h.m);
   s.up = normalize(m[2]); s.n = normalize(m * g); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((h.id >> 3) & 0x3fff); s.lift = .02 + s.fp * .3;
-  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = (h.id & 7) > 2 ? mix(vec3(.030, .055, .022), vec3(.050, .078, .028), q2) : mix(vec3(.045, .085, .020), vec3(.105, .120, .030), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .45; }
+  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = (h.id & 7) > 2 ? mix(vec3(.044, .080, .030), vec3(.072, .108, .038), q2) : mix(vec3(.065, .118, .028), vec3(.145, .165, .042), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .55; s.g = s.up; }
   else s.alb = vec3(.115, .088, .064) * (.8 + .4 * q);
 }
 
 Surf surface(Hit h, vec3 o, vec3 d, float fp, bool plain) {
-  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.;
+  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.g = vec3(0); s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.;
   if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else if (h.kind == 3) building(s, h, d); else tree(s, h, d);
+  if (s.g == vec3(0)) s.g = s.n;
   s.lift += length(s.p) * 1.5e-6; s.alb = clamp(s.alb, vec3(0), vec3(.95));
   return s;
 }
@@ -427,7 +462,7 @@ void main() {
   }
   if (g.kind == 1) h = closest(vec3(0), d, g.t, g.t * (1. + 1.2 / F.k.y), 6u); if (h.kind == 0) h = g;    // an object wins over ground a pixel's width in front of it
   if (h.kind == 0) { imageStore(gAlb, p, vec4(0)); imageStore(gNrm, p, vec4(0)); imageStore(gOwn, p, vec4(0)); imageStore(gZ, p, vec4(FAR, 0, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
-  Surf s = surface(h, vec3(0), d, h.t * cosf / F.k.y, false); vec3 o = s.p + s.n * s.lift + (h.kind == 1 ? s.up * s.lift : vec3(0)), E = vec3(0), own = s.own; float nl = dot(s.n, F.sun), vis = 1., ss = dot(s.up, F.sun), nu = dot(s.n, s.up);
+  Surf s = surface(h, vec3(0), d, h.t * cosf / F.k.y * float(F.size.y) / float(F.out_.y), false); vec3 o = s.p + s.n * s.lift + (h.kind == 1 ? s.up * s.lift : vec3(0)), E = vec3(0), own = s.own; float nl = dot(s.n, F.sun), vis = 1., ss = dot(s.up, F.sun), nu = dot(s.n, s.up);
   if (F.wire > 0. && min(min(h.b.x, h.b.y), 1. - h.b.x - h.b.y) < .04) s.alb *= .35;
   if (F.bright > 0.) { imageStore(gAlb, p, vec4(0, 0, 0, 1)); imageStore(gNrm, p, vec4(s.n, 0)); imageStore(gOwn, p, vec4((s.alb + s.f0) * (.55 + .35 * nu + .15 * dot(s.n, F.r)) + s.own, 0)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
   bool metal = s.rough > .1 && s.f0.x > .1, far = s.fp > 60.; vec3 sunc = sun_on(s.up);
@@ -445,12 +480,12 @@ void main() {
   bool skip = !far && F.n == 0u && ((px_.x + px_.y + F.frame) & 1u) != 0u;       // while moving, every other pixel; its neighbours' will do
   if (far) E = base * (.55 + .45 * nu); else if (skip) E = vec3(-1);
   else {                                                            // one ray for the light from everything that is not the sun
-    vec3 t, b; float r1 = rnd(), r2 = 2. * PI * rnd(); axes(s.n, t, b);
+    vec3 t, b; float r1 = rnd(), r2 = 2. * PI * rnd(); axes(metal ? s.n : s.g, t, b);
     if (metal) { float q = s.rough * s.rough, c = sqrt((1. - r1) / (1. + (q * q - 1.) * r1)), z = sqrt(max(1. - c * c, 0.)); w = reflect(d, normalize((t * cos(r2) + b * sin(r2)) * z + s.n * c)); if (dot(w, s.n) <= 0.) w = mirror; }
-    else { float q = sqrt(r1); w = normalize((t * cos(r2) + b * sin(r2)) * q + s.n * sqrt(max(1. - r1, 0.))); }
+    else { float q = sqrt(r1); w = normalize((t * cos(r2) + b * sin(r2)) * q + s.g * sqrt(max(1. - r1, 0.))); }
   }
   for (int i = far || skip ? 1 : 0; i < (Fr.x > 0. ? 2 : 1); i++) { float tt; vec3 L = glance(o, i == 0 ? w : mirror, 0., i == 0 ? .03 : max(s.rough * .5, .002), tt); if (i == 0) E = min(L, vec3(8.)); else own += Fr * min(L, vec3(20.)); }
-  imageStore(gAlb, p, vec4(s.alb, 1)); imageStore(gNrm, p, vec4(s.n, nl)); imageStore(gOwn, p, vec4(min(own, vec3(100.)), s.alt)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(E, vis));
+  imageStore(gAlb, p, vec4(s.alb, 1)); imageStore(gNrm, p, vec4(s.g, nl)); imageStore(gOwn, p, vec4(min(own, vec3(100.)), s.alt)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(E, vis));
 }
 #endif
 
@@ -487,7 +522,7 @@ void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
   const float K[2] = float[2](.5, .25); vec4 c = from(p), s = c; vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float w = 1., wv = 1.; vec4 m = imageLoad(mom, p);
   if (z.x < FAR && F.bright == 0.) {
-    float len = max(m.z, 1.), var = max(m.y - m.x * m.x, 0.) + (len < 4. ? .25 * m.x * m.x + .002 : 0.), sl = 3.5 * sqrt(var / len) + 1e-4, sv = 2.2 * sqrt(max(c.a * (1. - c.a), len < 6. ? .15 : .01) / len) + .004, lc = lum(c.rgb), grow = z.x / F.k.x; int st = pc.step_;
+    float len = max(m.z, 1.), var = max(m.y - m.x * m.x, 0.) + (len < 4. ? .25 * m.x * m.x + .002 : 0.), sl = 3.5 * sqrt(var / len) + (len < 6. ? 4. * m.x : 0.) + 1e-4, sv = 2.2 * sqrt(max(c.a * (1. - c.a), len < 6. ? .15 : .01) / len) + .004, lc = lum(c.rgb), grow = z.x / F.k.x; int st = pc.step_;
     vec3 rd; { vec2 a = (vec2(p) + .5 - F.k.zw) / F.k.xy; rd = normalize(F.f + F.r * a.x - F.u * a.y); } float slope = grow / max(abs(dot(rd, n)), .05);
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i != 0 || j != 0) {
       ivec2 q = p + ivec2(i, j) * st; if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, F.size))) continue; vec2 qz = imageLoad(gZ, q).xy; if (qz.x >= FAR) continue; vec4 v = from(q); vec3 qn = imageLoad(gNrm, q).xyz;
@@ -508,8 +543,8 @@ vec3 look(vec2 q) { vec2 a = (q - F.k.zw) / F.k.xy; return normalize(F.f + F.r *
 #if defined(MIX)
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
-  vec3 d = look(vec2(p) + .5 + F.jit), e = vec3(d.xy, d.z * 1.0033640898), L, T, raw, c; float z = imageLoad(gZ, p).x, le = length(e); bool sky = z >= FAR; e /= le;
-  air(F.eyen, F.eyealt, e, F.sun, sky ? FAR : z * le, sky ? 40 : z > 3e5 || F.eyealt > 3e4 ? 24 : 10, .5, true, L, T); if (F.bright > 0. && !sky) { L = vec3(0); T = vec3(1); }
+  px_ = uvec2(p); dim_ = 5; vec3 d = look(vec2(p) + .5 + F.jit), e = vec3(d.xy, d.z * 1.0033640898), L, T, raw, c; float z = imageLoad(gZ, p).x, le = length(e); bool sky = z >= FAR; e /= le;
+  air(F.eyen, F.eyealt, e, F.sun, sky ? FAR : z * le, sky ? 32 : z > 3e5 || F.eyealt > 3e4 ? 20 : 8, rnd(), true, L, T); if (F.bright > 0. && !sky) { L = vec3(0); T = vec3(1); }
   if (sky) { if (dot(d, F.sun) > .99998918) L += T * SUN * 60.; raw = c = L; }
   else {
     vec4 alb = imageLoad(gAlb, p), n = imageLoad(gNrm, p), own = imageLoad(gOwn, p), a = imageLoad(gRaw, p), b = pc.flip == 1 ? imageLoad(tmpA, p) : pc.flip == 2 ? imageLoad(tmpB, p) : imageLoad(hist, p); vec3 P = d * z, up = normalize(F.eyen * (A + F.eyealt) + vec3(P.xy, P.z * 1.0033640898)), S = SUN * sun_through(max(own.a, 0.), dot(up, F.sun)) * n.a;

@@ -494,14 +494,14 @@ CMD(tryout)
 {
   static const char *const TRIP[] = { "goto yard 24m 12 70", "goto big_blue 620m 25 72", "goto washington 4km 80 65", "goto 37.5 -77 20000km 0 0", "goto 27.99 86.92 60km 0 70", "goto -33.86 151.2 9km 200 75", "+forward", "+forward", "goto 37.5 -77 12000km 0 0", "+forward", "+forward", "+left", "goto yard_ruler 5in 20 45", "zoom .0001", "pan 4000 900", "fly 1", "+forward", "+rise", "+forward", "fly 0", "goto shipyard 9km 20 55" };
   uint32_t *px = malloc((size_t)win_w * win_h * 4); size_t i; int f, was = live, n = 0, holes = 0, bad = 0, late = 0; double worst = 0, sum = 0, jump = 0; live = 1; stop();
-  for (i = 0; i < sizeof TRIP / sizeof *TRIP; i++) {
-    cmd(TRIP[i]);
+  for (i = 0; i < (argc > 2 ? (size_t)argc - 2 : sizeof TRIP / sizeof *TRIP); i++) {
+    const char *leg = argc > 2 ? argv[i + 2] : TRIP[i]; cmd(leg);
     for (f = 0; f < 100 && (f < 60 || fl.on); f++) {
       V3 a = view.eyed, d; double h = fmax(view.eyealt - view.ground, .01); int k; cmd_frame(1 / 60. * (fl.on ? 2 : 1)); render_fast(px, win_w, win_h, win_w, 2, 5); k = render_holes(); n++; if (k) { bad++; holes += k; }
-      if (argc > 1 && n % 25 == 0) { char s[600]; if (rt_on) rt_read(px, win_w); snprintf(s, sizeof s, "%s/%04d.png", argv[1], n); png_write(s, px, win_w, win_h); }
+      if (argc > 1 && n % (argc > 2 ? 10 : 25) == 0) { char s[600]; if (rt_on) rt_read(px, win_w); snprintf(s, sizeof s, "%s/%04d.png", argv[1], n); png_write(s, px, win_w, win_h); }
       d = vsub(view.eyed, a); if (n > 1) jump = fmax(jump, vlen(d) / fmax(h, view.eyealt - view.ground)); sum += render_ms; worst = fmax(worst, render_ms); late += render_ms > 34;
     }
-    if (*TRIP[i] == '+') { char b[32]; snprintf(b, sizeof b, "-%s", TRIP[i] + 1); cmd(b); }
+    if (*leg == '+') { char b[32]; snprintf(b, sizeof b, "-%s", leg + 1); cmd(b); }
   }
   live = was; stop(); free(px); con_print("%d frames, %d with holes (%d pixels); %.1f ms each, %.0f at worst, %d over 34; the eye never went more than %.2f of its height in one", n, bad, holes, sum / n, worst, late, jump);
 }
@@ -530,7 +530,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "array", c_array, "NAME COUNT X Y   a row of copies" }, { "link", c_link, "A B [TEXT]   join two things and say how far" }, { "mark", c_mark, "twice: measure between two places" }, { "dist", c_dist, "A B" },
   { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
-  { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
+  { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
   { "save", c_save, "[FILE]" }, { "load", c_load, "FILE" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
