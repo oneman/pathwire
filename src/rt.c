@@ -11,6 +11,7 @@ int rt_on; char rt_name[256]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_l
 #ifndef PW_VULKAN
 int rt_start(void *x, uint32_t win, int must) { (void)x; (void)win; if (must) con_print("this pathwire was built without Vulkan"); return 0; }
 int rt_frame(int w, int h, int less, double ms, int show) { (void)w; (void)h; (void)less; (void)ms; (void)show; return 0; }
+int rt_lost(void) { return 0; }
 double rt_less_cost(int from, int to) { (void)from; (void)to; return 1; }
 int rt_still(int w, int h, int show) { (void)w; (void)h; (void)show; return 0; }
 void rt_again(int w, int h) { (void)w; (void)h; }
@@ -649,7 +650,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (history) { memcpy(g.pr, last_.r, 36); memcpy(g.pk, last_.k, 16); memcpy(g.psize, last_.size, 8); f3(g.deye, fix_sub(&view.eye, &last_eye)); } else { memcpy(g.pr, g.r, 36); memcpy(g.pk, g.k, 16); memcpy(g.psize, g.size, 8); }
   f3(g.sun, view.sun); q = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); f3(g.sunu, q); f3(g.sunv, vcross(view.sun, q)); f3(g.up, enu_at(view.eyelat, view.eyelon).u); e = vnorm(v3(view.eyed.x, view.eyed.y, view.eyed.z * WGS_A / WGS_B)); f3(g.eyen, e);
   g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.frame = frames; g.n = history ? n : 0; g.mesh = M;
-  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - .58 * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
+  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }
   send_over(); wall_(); vkCmdResetQueryPool(cb, times, 2 * fi, 2); vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi); vkCmdFillBuffer(cb, fr[fi].holes.b, 0, 64, 0); wall_();
@@ -661,6 +662,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 }
 
 static const double SCALE[] = { 1, .85, .72, .6, .5, .42 };
+int rt_lost(void) { return lost; }
 /* how much longer a frame takes at one sharpness than at another; about a fifth of it does not depend on that */
 double rt_less_cost(int from, int to) { double k = SCALE[to] / SCALE[from]; return .2 + .8 * k * k; }
 int rt_frame(int w, int h, int less, double ms, int show_) { double k = SCALE[less < 0 ? 0 : less > 5 ? 5 : less]; if (!rt_on || lost) return 0; rt_scale = k; stills = 0; frame_(w, h, clampd(ceil(w * k), 16, w), clampd(ceil(h * k), 16, h), 0, ms, show_); return pending; }

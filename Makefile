@@ -1,7 +1,7 @@
-# pathwire: needs a C compiler, libgmp, zlib, libxcb and libxcb-shm.
-#   Debian/Ubuntu  apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev
-#   Arch           pacman -S gcc make pkgconf gmp zlib libxcb
-#   Fedora         dnf install gcc make pkgconf gmp-devel zlib-devel libxcb-devel
+# pathwire: needs a C compiler, libgmp, zlib, libxcb and libxcb-shm, and Vulkan and glslang for ray tracing.
+#   Debian/Ubuntu  apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools
+#   Arch           pacman -S gcc make pkgconf gmp zlib libxcb vulkan-headers vulkan-icd-loader glslang
+#   Fedora         dnf install gcc make pkgconf gmp-devel zlib-devel libxcb-devel vulkan-headers vulkan-loader-devel glslang
 CC ?= cc
 CFLAGS ?= -O3 -march=native
 FLAGS = -std=gnu11 -fno-math-errno -Wall -Wextra -Wno-format-truncation -Wno-misleading-indentation $$(pkg-config --cflags xcb xcb-shm)

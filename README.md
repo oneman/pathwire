@@ -1,6 +1,6 @@
 # pathwire
 
-A scientific earth dollhouse: a whole earth, drawn in software, with things of exact size standing on it.
+A scientific earth dollhouse: a whole earth, ray traced, with things of exact size standing on it.
 
 ![Washington](doc/washington.jpg)
 
@@ -13,11 +13,13 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 ## Run it
 
-    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev
+    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools
     make
     ./pathwire
 
 `make check` tests the numbers and the commands. The Makefile has the package names for Arch and Fedora.
+
+The graphics card draws it, by tracing rays, if it can (Vulkan 1.2 with ray queries: an RTX card, an RX 6000 or an Arc, or newer). If it cannot, or Vulkan was not there to build with, the processor draws a plainer picture. `--soft` asks for that one.
 
     ./pathwire WORLD.cfg                         start in another world
     ./pathwire --shot a.png 1920x1080 --exec "goto shipyard 2km 20 65"      a picture, no window needed
@@ -45,6 +47,16 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 `walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
 
 While you move, sharpness gives way to speed if the machine needs it, and comes back when you stop. `set fast 0` never lets it.
+
+## The picture
+
+Every pixel is a ray sent out to see what it meets, a second one to the sun, and a third off whatever it met to find the light that comes from everywhere else. Shadows, the shade under a bus, a reflection in its windows and the colour of the sky are all that same light. Nothing is painted in to look like them.
+
+* The air is the real one: how much of it there is at each height, and what it does to each colour. The blue, the haze and the sunset come out of that.
+* Trees near you stand one by one, each with its own leaves. Further off a wood is a surface with the height of its trees.
+* One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
+
+`set shadow 0`, `set trees 0` and `set air 0` take those away, and `set fullbright 1` all the light.
 
 ## The console
 
@@ -91,8 +103,10 @@ To sharpen a place, bake another box of it: see `tools/bake.py`. Whose data it i
     src/pw.h      every struct
     src/units.c   exact lengths          src/geo.c     the spheroid and the sun
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
-    src/render.c  the picture            src/cmd.c     commands, keys, undo, save
-    src/con.c     console and labels     src/main.c    the window: xcb and shared memory
+    src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
+    src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
+    src/trees.c   where trees stand      src/con.c     console and labels
+    src/main.c    the window: xcb
 
 ## Not yet
 

@@ -108,7 +108,7 @@ static void event(xcb_generic_event_t *ev)
 static void rt_loop(int trace)
 {
   double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 };
-  while (!quit && !xcb_connection_has_error(xc)) {
+  while (!quit && !xcb_connection_has_error(xc) && !rt_lost()) {
     int moved; while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
     t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
@@ -132,12 +132,12 @@ static void usage(void)
        "  --shot   write a picture and leave; needs no display\n"
        "  --batch  run the commands and leave\n"
        "  --soft   draw on the processor, not by ray tracing on the graphics card\n"
-       "  --rt     ray trace on the graphics card (new, being tried out)");
+       "  --rt     ray trace with whatever Vulkan has, even if that is only the processor");
 }
 
 int main(int argc, char **argv)
 {
-  const char *world = "world/virginia.cfg", *ex[64], *shot = NULL, *shotsize = NULL; int nex = 0, i, th = sysconf(_SC_NPROCESSORS_ONLN), n = 0, batch = 0, rt = -1, q = 2, pending = 0, fresh = 1, slow = 0, quick = 0, trace = !!getenv("PW_TRACE"); double last, still = 0, drawn = 0, sharper = -9; int patience = 30; char p[1100];
+  const char *world = "world/virginia.cfg", *ex[64], *shot = NULL, *shotsize = NULL; int nex = 0, i, th = sysconf(_SC_NPROCESSORS_ONLN), n = 0, batch = 0, rt = 0, q = 2, pending = 0, fresh = 1, slow = 0, quick = 0, trace = !!getenv("PW_TRACE"); double last, still = 0, drawn = 0, sharper = -9; int patience = 30; char p[1100];
   if (!getenv("PATHWIRE")) { ssize_t k = readlink("/proc/self/exe", p, 1000); char *s; if (k > 0) { p[k] = 0; if ((s = strrchr(p, '/'))) { *s = 0; setenv("PATHWIRE", p, 1); } } }
   for (i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--size") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) { usage(); return 2; } }
@@ -154,14 +154,14 @@ int main(int argc, char **argv)
   snprintf(p, sizeof p, "%s/data", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".");
   if (!data_load(p)) fprintf(stderr, "pathwire: no map data in %s, so the earth is bare\n", p);
   cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
-  if ((shot || batch) && rt >= 0) rt_start(NULL, 0, rt);
+  if ((shot && rt >= 0) || (batch && rt > 0)) rt_start(NULL, 0, rt);
   for (i = 0; i < nex; i++) cmd(ex[i]);
   if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); return 0; }
   if (batch) return 0;
   if (!open_window()) return 1;
   if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
-  cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); rt_stop(); xcb_disconnect(xc); return 0; }
+  cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
   for (last = now(); !quit; ) {
     xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 }; double t = now(), dt; int show = 0;
     while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
