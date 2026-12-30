@@ -116,7 +116,9 @@ static void mem_give(Mem *m)
 /* things to throw away once no frame is using them */
 static struct { Mem m; VkAccelerationStructureKHR as; long when; } *junk; static int njunk, cjunk; static long tick;
 static void later(Mem *m, VkAccelerationStructureKHR *as) { if (!m->chunk && !(as && *as)) return; if (njunk == cjunk) junk = realloc(junk, (cjunk = cjunk ? 2 * cjunk : 256) * sizeof *junk); junk[njunk].m = *m; junk[njunk].as = as ? *as : VK_NULL_HANDLE; junk[njunk++].when = tick; memset(m, 0, sizeof *m); if (as) *as = VK_NULL_HANDLE; }
-static void sweep(void) { int i, n = 0; for (i = 0; i < njunk; i++) { if (tick - junk[i].when > NF) { if (junk[i].as) p_destroy(dev, junk[i].as, NULL); mem_give(&junk[i].m); } else junk[n++] = junk[i]; } njunk = n; }
+static VkAccelerationStructureKHR *alive; static int nalive, calive;             /* every one there is, so that none is left at the end */
+static void tree_free(VkAccelerationStructureKHR a) { int i; for (i = nalive - 1; i >= 0; i--) if (alive[i] == a) { alive[i] = alive[--nalive]; break; } p_destroy(dev, a, NULL); }
+static void sweep(void) { int i, n = 0; for (i = 0; i < njunk; i++) { if (tick - junk[i].when > NF) { if (junk[i].as) tree_free(junk[i].as); mem_give(&junk[i].m); } else junk[n++] = junk[i]; } njunk = n; }
 
 #define STAGE ((VkDeviceSize)48 << 20)
 static char *stage(VkDeviceSize n, VkDeviceSize *off) { if (((fr[fi].at + 15) & ~(VkDeviceSize)15) + n > STAGE) flush(); *off = (fr[fi].at + 15) & ~(VkDeviceSize)15; fr[fi].at = *off + n; return fr[fi].stage.p + *off; }
@@ -148,6 +150,8 @@ static uint64_t tree_new(Job *j, const VkAccelerationStructureBuildSizesInfoKHR 
 {
   VkAccelerationStructureCreateInfoKHR ci = { .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, .buffer = b, .offset = off, .size = s->accelerationStructureSize, .type = j->b.type }; VkAccelerationStructureDeviceAddressInfoKHR ai = { .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR }; VkDeviceSize need = (s->buildScratchSize + scr_align - 1) & ~(scr_align - 1);
   if (!OK(p_create(dev, &ci, NULL, as))) return 0;
+  if (nalive == calive) alive = realloc(alive, (calive = calive ? 2 * calive : 1024) * sizeof *alive);
+  alive[nalive++] = *as;
   if (njob == NJOB || scr_at + need + scr_align > scratch.size) build_now();
   if (need + scr_align > scratch.size) { flush(); buf_free(&scratch); if (!buf_new(&scratch, need + scr_align, ON_CARD)) return 0; }
   j->b.dstAccelerationStructure = *as; j->b.scratchData.deviceAddress = ((scratch.addr + scr_align - 1) & ~(scr_align - 1)) + scr_at; scr_at += need; jobs[njob++] = *j;
@@ -480,7 +484,7 @@ typedef struct { VkImage i; VkDeviceMemory m; VkImageView v; int w, h; } Img;
 enum { I_ALB, I_NRM0, I_NRM1, I_OWN, I_Z0, I_Z1, I_RAW, I_HIST0, I_HIST1, I_MOM0, I_MOM1, I_TA, I_TB, I_TAA0, I_TAA1, I_SUM, I_SCREEN, NIMG };
 enum { L_SUN, L_MANY, L_SKY, L_LIGHT, NLUT };
 static Img img[NIMG], lut[NLUT]; static int iw, ih; static VkSampler smp, smp_round; static VkDescriptorSetLayout dsl; static VkDescriptorPool dpool; static VkPipelineLayout pl; enum { P_TRACE, P_TIME, P_SMOOTH, P_MIX, P_HOLD, P_SHOW, P_LUTS, NPIPE }; static VkPipeline pipes[NPIPE];
-static VkSurfaceKHR surf; static VkSwapchainKHR chain; static VkImage simg[8]; static VkSemaphore sdone[8]; static uint32_t nsimg; static int sw, sh, stale; static VkAccelerationStructureKHR top; static Mem m_top; static int top_n; static Buf over; static int *was_lo, *was_hi; static uint32_t *over_px; static int ow, oh;
+static VkSurfaceKHR surf; static VkSwapchainKHR chain; static VkImage simg[8]; static VkSemaphore sdone[8]; static uint32_t nsimg; static int sw, sh, stale; static VkAccelerationStructureKHR top; static Mem m_top; static int top_n; static Buf over, back; static int *was_lo, *was_hi; static uint32_t *over_px; static int ow, oh;
 
 static void img_free(Img *g) { if (g->v) vkDestroyImageView(dev, g->v, NULL); if (g->i) vkDestroyImage(dev, g->i, NULL); if (g->m) vkFreeMemory(dev, g->m, NULL); memset(g, 0, sizeof *g); }
 static int img_new(Img *g, int w, int h, VkFormat f)
@@ -598,7 +602,24 @@ int rt_start(void *x, uint32_t win, int must)
   flush(); if (lost) return 0;
   trees_start(); rt_on = 1; return 1;
 }
-void rt_stop(void) { if (rt_on) { all_quiet(); if (surf) { vkDestroySwapchainKHR(dev, chain, NULL); vkDestroySurfaceKHR(inst, surf, NULL); } rt_on = 0; } }
+/* everything is given back in order: a driver may still be busy with it on threads of its own when the program ends */
+void rt_stop(void)
+{
+  int i; if (!rt_on) return;
+  rt_on = 0; all_quiet(); vkDeviceWaitIdle(dev);
+  if (chain) vkDestroySwapchainKHR(dev, chain, NULL);
+  for (i = 0; i < COUNT(sdone); i++) if (sdone[i]) vkDestroySemaphore(dev, sdone[i], NULL);
+  for (i = 0; i < NPIPE; i++) vkDestroyPipeline(dev, pipes[i], NULL);
+  vkDestroyPipelineLayout(dev, pl, NULL); vkDestroyDescriptorPool(dev, dpool, NULL); vkDestroyDescriptorSetLayout(dev, dsl, NULL); vkDestroySampler(dev, smp, NULL); vkDestroySampler(dev, smp_round, NULL);
+  while (nalive) p_destroy(dev, alive[--nalive], NULL);
+  for (i = 0; i < NIMG; i++) img_free(&img[i]);
+  for (i = 0; i < NLUT; i++) img_free(&lut[i]);
+  for (i = 0; i < NF; i++) { vkDestroyFence(dev, fr[i].fence, NULL); vkDestroySemaphore(dev, fr[i].got, NULL); buf_free(&fr[i].stage); buf_free(&fr[i].uni); buf_free(&fr[i].ins); buf_free(&fr[i].holes); }
+  buf_free(&over); buf_free(&back); buf_free(&scratch); for (i = 0; i < nchunk; i++) buf_free(&chunk[i].b);
+  vkDestroyQueryPool(dev, times, NULL); vkDestroyCommandPool(dev, pool, NULL); vkDestroyDevice(dev, NULL);
+  if (surf) vkDestroySurfaceKHR(inst, surf, NULL);
+  vkDestroyInstance(inst, NULL);
+}
 
 /* ------------------------------------------------------------------ a frame */
 static double halton(int i, int b) { double f = 1, r = 0; for (; i > 0; i /= b) r += (f /= b) * (i % b); return r; }
@@ -683,10 +704,10 @@ void rt_again(int w, int h)                                                  /* 
 }
 void rt_read(uint32_t *out, int stride)                                      /* the last picture, back here */
 {
-  static Buf b; VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { iw, ih, 1 } }; int x, y; const uint8_t *s;
-  all_quiet(); if (b.size < (VkDeviceSize)iw * ih * 4) { buf_free(&b); if (!buf_new(&b, (VkDeviceSize)iw * ih * 4, TO_HERE)) return; }
-  begin(); wall_(); vkCmdCopyImageToBuffer(cb, img[I_SCREEN].i, VK_IMAGE_LAYOUT_GENERAL, b.b, 1, &c); wall_(); all_quiet();
-  for (s = (uint8_t *)b.p, y = 0; y < ih; y++) for (x = 0; x < iw; x++, s += 4) out[(size_t)y * stride + x] = s[0] << 16 | s[1] << 8 | s[2];
+  VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { iw, ih, 1 } }; int x, y; const uint8_t *s;
+  all_quiet(); if (back.size < (VkDeviceSize)iw * ih * 4) { buf_free(&back); if (!buf_new(&back, (VkDeviceSize)iw * ih * 4, TO_HERE)) return; }
+  begin(); wall_(); vkCmdCopyImageToBuffer(cb, img[I_SCREEN].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1, &c); wall_(); all_quiet();
+  for (s = (uint8_t *)back.p, y = 0; y < ih; y++) for (x = 0; x < iw; x++, s += 4) out[(size_t)y * stride + x] = s[0] << 16 | s[1] << 8 | s[2];
 }
 int rt_holes(void) { all_quiet(); return *(uint32_t *)fr[fi].holes.p; }
 

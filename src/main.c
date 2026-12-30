@@ -156,8 +156,8 @@ int main(int argc, char **argv)
   cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
   if ((shot && rt >= 0) || (batch && rt > 0)) rt_start(NULL, 0, rt);
   for (i = 0; i < nex; i++) cmd(ex[i]);
-  if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); return 0; }
-  if (batch) return 0;
+  if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); rt_stop(); return 0; }
+  if (batch) { rt_stop(); return 0; }
   if (!open_window()) return 1;
   if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");

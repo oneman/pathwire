@@ -561,6 +561,7 @@ void main() {
   if (sky) { if (dot(d, F.sun) > .99998918) L += T * SUN * 60.; raw = c = L; }
   else {
     vec4 alb = imageLoad(gAlb, p), n = imageLoad(gNrm, p), own = imageLoad(gOwn, p), a = imageLoad(gRaw, p), b = pc.flip == 1 ? imageLoad(tmpA, p) : pc.flip == 2 ? imageLoad(tmpB, p) : imageLoad(hist, p); vec3 P = d * z, up = normalize(F.eyen * (A + F.eyealt) + vec3(P.xy, P.z * 1.0033640898)), S = SUN * sun_through(max(own.a, 0.), dot(up, F.sun)) * n.a;
+    if (a.r < 0.) a.rgb = b.rgb;                                    // one that was not looked for
     raw = (alb.rgb * (a.rgb + S * a.a) + own.rgb) * T + L; c = (alb.rgb * (b.rgb + S * b.a) + own.rgb) * T + L;
   }
   if (any(isnan(raw)) || any(isinf(raw))) raw = vec3(0); if (any(isnan(c)) || any(isinf(c))) c = vec3(0);
