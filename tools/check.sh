@@ -18,6 +18,9 @@ want "a bad shape is refused"              'def z "q"; blob 0 0 0; }' 'no such s
 want "a shape that ends as another"        'clear; goto jamestown; def hull "a hull"; loft 0 2ft  -1ft 0 1ft 0 0 6ft  -2ft 0 2ft 0 0 8ft; }; add hull h; info h' '8 ft 0 in long, 4 ft 0 in wide, 2 ft 0 in high'
 want "but not with a corner missing"       'def z "q"; loft 0 1m  0 0 1 0 1 1 0 1  0 0 1 0 1 1; }' 'as many corners'
 want "the carrier is her published size"   'info ford' '1106 ft long, 256 ft wide, 250 ft high'
+want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
+want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
+want "a file of commands is done"          'clear; exec world/jamestown.cfg; goto jamestown; add discovery d; info d' '66 ft long over her spars'
 want "a place off the earth is refused"    'clear; add ruler x lat=99; info x' 'there is no x'
 want "yard to capitol"                     'dist shipyard us_capitol' '217 km'
 ./pathwire --batch --exec "$here; move r2 0 1/64in; def w \"a thing\"; box 0 0 0 1in 2in 3in steel; }; add w w1; save $t/a.cfg" >/dev/null
