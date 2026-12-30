@@ -164,7 +164,7 @@ typedef struct { float at[3], e[3], n[3], u[3], h, r, base, s, s2; } GBlock;
 typedef struct {
   uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees; double grid_lat, grid_lon, grid_ky, grid_kx;
   float r[3], u[3], f[3], pr[3], pu[3], pf[3], deye[3], k[4], pk[4], jit[2]; int size[2], psize[2], out[2];
-  float sun[3], sunu[3], sunv[3], up[3], eyen[3], eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, spare; uint32_t frame, n; int mesh;
+  float sun[3], sunu[3], sunv[3], up[3], eyen[3], eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, spare; uint32_t frame, n; int mesh; float town[4];
 } GFrame;
 _Static_assert(sizeof(GPatch) == 176 && sizeof(GPart) == 132 && sizeof(GEnt) == 56 && sizeof(GBlock) == 68, "as in world.comp");
 static void f3(float *o, V3 v) { o[0] = v.x; o[1] = v.y; o[2] = v.z; }
@@ -634,6 +634,13 @@ static void present(void)                                                    /* 
   submit(fr[fi].got, sdone[i]); pi.pWaitSemaphores = &sdone[i]; r = vkQueuePresentKHR(queue, &pi); if (r != VK_SUCCESS) stale = 1;
 }
 
+/* south, north, west and east of where the map has roads; anywhere else the lights of a town are only scattered */
+static const float *streets(void)
+{
+  static float b[4]; static int n = -1; int i; if (n == nlines) return b;
+  b[0] = b[2] = 1e9; b[1] = b[3] = -1e9; for (n = nlines, i = 0; i < n; i++) if (lines[i].cls < 6) { b[0] = fmin(b[0], lines[i].la0); b[1] = fmax(b[1], lines[i].la1); b[2] = fmin(b[2], lines[i].lo0); b[3] = fmax(b[3], lines[i].lo1); }
+  return b;
+}
 /* w x h of window from rw x rh worked out. n: how many frames the eye has been still */
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
@@ -650,7 +657,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (!last_eye.x->_mp_d) fix_init(&last_eye);
   if (history) { memcpy(g.pr, last_.r, 36); memcpy(g.pk, last_.k, 16); memcpy(g.psize, last_.size, 8); f3(g.deye, fix_sub(&view.eye, &last_eye)); } else { memcpy(g.pr, g.r, 36); memcpy(g.pk, g.k, 16); memcpy(g.psize, g.size, 8); }
   f3(g.sun, view.sun); q = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); f3(g.sunu, q); f3(g.sunv, vcross(view.sun, q)); f3(g.up, enu_at(view.eyelat, view.eyelon).u); e = vnorm(v3(view.eyed.x, view.eyed.y, view.eyed.z * WGS_A / WGS_B)); f3(g.eyen, e);
-  g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.frame = frames; g.n = history ? n : 0; g.mesh = M;
+  g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
   s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }

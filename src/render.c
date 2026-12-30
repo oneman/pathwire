@@ -272,7 +272,7 @@ static void patch_lines(Patch *p)
 int ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, int **cell)
 {
   Patch p; int i, n = CELLS * CELLS + 1; memset(&p, 0, sizeof p); p.lat0 = lat0; p.lon0 = lon0; p.dla = dla; p.dlo = dlo; p.my = m_per_lat(lat0 + dla / 2) * dla; p.mx = m_per_lon(lat0 + dla / 2) * dlo;
-  *seg = NULL; *cell = NULL; road_reach = 23; patch_lines(&p); road_reach = 0; if (!p.nseg) return 0;
+  *seg = NULL; *cell = NULL; road_reach = 30; patch_lines(&p); road_reach = 0; if (!p.nseg) return 0;
   *seg = calloc(p.nseg, 12 * sizeof(float)); *cell = malloc((n + p.cellat[n - 1]) * sizeof(int)); memcpy(*cell, p.cellat, n * sizeof(int)); memcpy(*cell + n, p.cell, p.cellat[n - 1] * sizeof(int));
   for (i = 0; i < p.nseg; i++) { const Seg *g = &p.seg[i]; float *f = *seg + 12 * i; f[0] = g->x0; f[1] = g->y0; f[2] = g->x1; f[3] = g->y1; f[4] = g->s0; f[5] = g->len; f[6] = f[7] = LINE_HW[g->cls]; f[8] = g->cls; }
   free(p.seg); free(p.cell); return p.nseg;
