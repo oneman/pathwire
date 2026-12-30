@@ -34,9 +34,6 @@ for w in 1 2 3 4 5; do printf 'clear\n%s\nadd ruler r lat=37.2342 lon=-76.7826\n
 want "letter paper is 11 in long"          "$here; add letter p; info p" '11 in long, 8-1/2 in wide'
 want "cardstock is 9 thousandths thick"    "$here; add cardstock p; info p" '0.009 in high'
 want "paper lies on the table, 30 in up"   "$here; $table; add letter p; put p table; dist p table" 'straight through 762 mm  2 ft 6 in'
-tub='def tub "a tub"; loft 0 30in  -1 -1  1 -1  1 1  -1 1   -.5 -.5  .5 -.5  .5 .5  -.5 .5; }; add tub tub lat=37.2341 lon=-76.7826'
-want "a shape that ends as another holds it" "$here; $tub; add letter p; put p tub; dist p tub" 'straight through 762.1 mm  2 ft 6 in'
-want "halfway down its sloping side too"   "$here; $tub; add letter p; put p tub; move p 0 0.75m; dist p tub" 'straight through 840.6 mm'
 want "and on the ground if the table goes" "$here; $table; add letter p; put p table; move table 5m 0; dist p table" 'straight through 5.00 m'
 said
 want "a sheet is placed and written on"    'add letter p text="stay|put" lat=37.23410123456789012345 lon=-76.7826 on=table; del r; keep' 'kept: 1 thing' "$t/w1.cfg"

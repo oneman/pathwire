@@ -9,24 +9,16 @@
 #include "pw.h"
 
 /* where the line o + t d is inside a part, o and d in the part's own axes */
-static int tri_at(V3 o, V3 d, V3 a, V3 b, V3 c, double *t)      /* where a line meets a triangle */
-{
-  V3 e = vsub(b, a), f = vsub(c, a), g = vcross(d, f), s = vsub(o, a), q; double k = vdot(e, g), u, v;
-  if (fabs(k) < 1e-12 * vlen(e) * vlen(f) * vlen(d)) return 0;
-  u = vdot(s, g) / k; q = vcross(s, e); v = vdot(d, q) / k; *t = vdot(f, q) / k;
-  return u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9;
-}
 static int through(const Part *p, const Ent *e, V3 o, V3 d, double *in, double *out)
 {
   double t0 = -1e30, t1 = 1e30, x = p->s[0] / 2, y = p->s[1] / 2, h = p->s[2], a, b, c, k, q; int i;
 #define CUT(o_, d_) do { double p_ = (o_), q_ = (d_); if (fabs(q_) < 1e-300) { if (p_ > 0) return 0; } else if (q_ > 0) t1 = fmin(t1, -p_ / q_); else t0 = fmax(t0, -p_ / q_); } while (0)     /* keep o + t d <= 0 */
   if (p->kind == P_BALL) { o.x /= p->s[0]; d.x /= p->s[0]; o.y /= p->s[1]; d.y /= p->s[1]; o.z /= h; d.z /= h; a = vdot(d, d); b = vdot(o, d); c = vdot(o, o) - 1; if ((q = b * b - a * c) < 0) return 0; q = sqrt(q); *in = (-b - q) / a; *out = (-b + q) / a; return 1; }
-  if (p->kind == P_PRISM || p->kind == P_LOFT) {                             /* it need not be convex: first and last of everything it goes through */
+  if (p->kind == P_PRISM) {                                                  /* it need not be convex: first and last of everything it goes through */
     t0 = 1e30; t1 = -1e30;
 #define MEETS(t) do { double t_ = (t); t0 = fmin(t0, t_); t1 = fmax(t1, t_); } while (0)
-    for (i = 0; i < 2 && fabs(d.z) > 1e-300; i++) { const double *r = i && p->top ? p->top : p->poly; double t = ((i ? h : 0) - o.z) / d.z, X = o.x + d.x * t, Y = o.y + d.y * t; int j, n = 0; for (j = 0; j < p->n; j++) { const double *u = r + 2 * j, *v = r + 2 * ((j + 1) % p->n); if ((u[1] > Y) != (v[1] > Y) && X < (v[0] - u[0]) * (Y - u[1]) / (v[1] - u[1]) + u[0]) n ^= 1; } if (n) MEETS(t); }
-    for (i = 0; p->top && i < p->n; i++) { int j = (i + 1) % p->n; double t; V3 A = v3(p->poly[2*i], p->poly[2*i+1], 0), B = v3(p->poly[2*j], p->poly[2*j+1], 0), C = v3(p->top[2*j], p->top[2*j+1], h), E = v3(p->top[2*i], p->top[2*i+1], h); if (tri_at(o, d, A, B, C, &t)) MEETS(t); if (tri_at(o, d, A, C, E, &t)) MEETS(t); }
-    for (i = 0; !p->top && i < p->n; i++) { const double *u = p->poly + 2 * i, *v = p->poly + 2 * ((i + 1) % p->n); double ex = v[0] - u[0], ey = v[1] - u[1], w = d.x * ey - d.y * ex, t, s; if (fabs(w) < 1e-12 * hypot(ex, ey)) continue; t = ((u[0] - o.x) * ey - (u[1] - o.y) * ex) / w; s = ((u[0] - o.x) * d.y - (u[1] - o.y) * d.x) / w; if (s >= 0 && s <= 1 && o.z + d.z * t >= 0 && o.z + d.z * t <= h) MEETS(t); }
+    for (i = 0; i < 2 && fabs(d.z) > 1e-300; i++) { double t = ((i ? h : 0) - o.z) / d.z, X = o.x + d.x * t, Y = o.y + d.y * t; int j, n = 0; for (j = 0; j < p->n; j++) { const double *u = p->poly + 2 * j, *v = p->poly + 2 * ((j + 1) % p->n); if ((u[1] > Y) != (v[1] > Y) && X < (v[0] - u[0]) * (Y - u[1]) / (v[1] - u[1]) + u[0]) n ^= 1; } if (n) MEETS(t); }
+    for (i = 0; i < p->n; i++) { const double *u = p->poly + 2 * i, *v = p->poly + 2 * ((i + 1) % p->n); double ex = v[0] - u[0], ey = v[1] - u[1], w = d.x * ey - d.y * ex, t, s; if (fabs(w) < 1e-12 * hypot(ex, ey)) continue; t = ((u[0] - o.x) * ey - (u[1] - o.y) * ex) / w; s = ((u[0] - o.x) * d.y - (u[1] - o.y) * d.x) / w; if (s >= 0 && s <= 1 && o.z + d.z * t >= 0 && o.z + d.z * t <= h) MEETS(t); }
     *in = t0; *out = t1; return t1 >= t0;
   }
   CUT(o.z - h, d.z); CUT(-o.z, -d.z);
