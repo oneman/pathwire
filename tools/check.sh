@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." || exit 1
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
 n=100
 want() { # what, commands, text it must print, world. Four at a time; said waits for them and tells
-  n=$((n + 1)); ( got=$(./pathwire ${4:-} --batch --exec "$2" 2>&1)
+  n=$((n + 1)); ( got=$(./pathwire ${4:-} --batch --size 640x360 --exec "$2" 2>&1)
   case "$got" in *"$3"*) echo "ok     $1" ;; *) echo "WRONG  $1: wanted '$3', got:"; echo "$got" | sed 's/^/         /' ;; esac ) >"$t/$n.said" &
   [ $((n % 4)) -ne 0 ] || wait
 }
@@ -58,4 +58,5 @@ said
 if [ -s "$t/a.cfg" ] && tail -n +2 "$t/a.cfg" >"$t/a" && tail -n +2 "$t/b.cfg" >"$t/b" && cmp "$t/a" "$t/b"; then echo "ok     saved, loaded and saved again is the same"; else echo "WRONG  save and load"; diff "$t/a.cfg" "$t/b.cfg" | head; bad=1; fi
 ./pathwire --batch --exec "save $t/v.cfg" >/dev/null; ./pathwire "$t/v.cfg" --batch --exec "save $t/w.cfg" >/dev/null
 if tail -n +2 "$t/v.cfg" >"$t/v" && tail -n +2 "$t/w.cfg" >"$t/w" && cmp "$t/v" "$t/w"; then echo "ok     and so is the whole first world"; else echo "WRONG  save and load of virginia"; diff "$t/v" "$t/w" | head; bad=1; fi
+want "a flight all over with no holes in the ground" "tryout" " 0 with holes"
 exit $bad

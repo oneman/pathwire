@@ -27,8 +27,9 @@ Var vars[] = {
   { "fullbright", 0, 0, 1, "no sun, everything evenly lit" }, { "wire", 0, 0, 1, "show the triangles" },
   { "aa", 32, 1, 1024, "frames to average once nothing moves" }, { "fov", 50, 5, 120, "how much you see from top to bottom, degrees" },
   { "hud", 1, 0, 1, "words and numbers over the picture" }, { "relief", 1, 0, 20, "how steep slopes look to the light (the ground itself is never stretched)" },
-  { "air", 1, 0, 4, "how thick the air is" }, { "fast", 2, 1, 4, "draw every n-th pixel while moving" }, { "speed", 1, .01, 100, "how fast the keys move you" },
-  { "conscale", 0, 0, 6, "size of the letters, 0 picks one" },
+  { "air", 1, 0, 4, "how thick the air is" }, { "fast", 5, 0, 5, "how far sharpness may drop to keep movement smooth, 0 not at all" }, { "speed", 1, .01, 100, "how fast the keys move you" },
+  { "conscale", 0, 0, 6, "size of the letters, 0 picks one" }, { "glide", 1, 0, 5, "how softly movement starts and stops, 0 not at all" },
+  { "trees", 1, 0, 1, "trees where the map says woods" },
 };
 
 /* ------------------------------------------------------------------ words */
@@ -280,9 +281,11 @@ static void look_at(int i)
   cam.up = defs[e->def].npart ? (mpf_get_d(e->geo.alt) - ground(mpf_get_d(e->geo.lat), mpf_get_d(e->geo.lon), .01)) + vdot(e->mid, enu_at(mpf_get_d(e->geo.lat), mpf_get_d(e->geo.lon)).u) : 0;
   cam.dist = defs[e->def].npart ? r * 3.4 : fmax(e->show * .25, 2000);
 }
+static int gliding(void); static void flight(const Cam *from), eye_to_orbit(void);
 CMD(go)
 {
   int i; double la, lo, v; char x[80], y[80]; NEED(2, "goto NAME|LAT,LON|LAT LON [DISTANCE [HEADING [TILT]]]")
+  static Cam was; if (gliding()) { if (!was.dist) geo_init(&was.at); if (cam.walk) eye_to_orbit(); { Geo g = was.at; was = cam; was.at = g; geo_set(&was.at, &cam.at); } }
   cam.walk = 0; i = !strcmp(argv[1], ".") ? sel : ent_find(argv[1]);
   if (i >= 0) { look_at(i); argc--; argv++; sel = defs[ents[i].def].npart || ents[i].link ? i : -1; }
   else if (argc > 2 && !strchr(argv[1], ',') && degrees(argv[1], x, sizeof x) && degrees(argv[2], y, sizeof y)) { mpf_set_str(cam.at.lat, x, 10); mpf_set_str(cam.at.lon, y, 10); cam.up = 0; argc -= 2; argv += 2; }
@@ -291,43 +294,121 @@ CMD(go)
   if (argc > 1 && (v = len_d(argv[1], 0)) > 0) cam.dist = v;
   if (argc > 2) cam.az = atof(argv[2]);
   if (argc > 3) cam.tilt = clampd(atof(argv[3]), 0, 89.9);
-  dirty = 1;
+  dirty = 1; if (gliding()) flight(&was);
 }
 CMD(look) { NEED(2, "look HEADING [TILT [DISTANCE]]      tilt 0 is straight down, 90 level") cam.az = fmod(atof(argv[1]) + 720, 360); if (argc > 2) cam.tilt = clampd(atof(argv[2]), 0, cam.walk ? 179 : 89.9); if (argc > 3) cam.dist = len_d(argv[3], cam.dist); dirty = 1; }
 
-static void shift(double e, double n)                                        /* metres, at full precision */
+static void shift(double e, double n)                                        /* metres, at full precision; straight on over the poles and right round */
 {
-  mpf_t t; double la = mpf_get_d(cam.at.lat), lo; mpf_init2(t, PREC);
-  mpf_set_d(t, n / m_per_lat(la)); mpf_add(cam.at.lat, cam.at.lat, t); mpf_set_d(t, e / fmax(m_per_lon(la), 1)); mpf_add(cam.at.lon, cam.at.lon, t); mpf_clear(t);
-  la = mpf_get_d(cam.at.lat); if (la > 89.9) mpf_set_d(cam.at.lat, 89.9); if (la < -89.9) mpf_set_d(cam.at.lat, -89.9);
-  lo = mpf_get_d(cam.at.lon); if (lo > 180) mpf_sub_ui(cam.at.lon, cam.at.lon, 360); if (lo < -180) mpf_add_ui(cam.at.lon, cam.at.lon, 360);
+  double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), d = hypot(e, n); if (d == 0) return;
+  if (d < 1000 && fabs(la) < 89) {
+    mpf_t t; mpf_init2(t, PREC); mpf_set_d(t, n / m_per_lat(la)); mpf_add(cam.at.lat, cam.at.lat, t); mpf_set_d(t, e / m_per_lon(la)); mpf_add(cam.at.lon, cam.at.lon, t); mpf_clear(t);
+    cam.az += e / WGS_A * tan(la * RAD) / RAD;                               /* a straight line turns against the meridians */
+  } else {
+    double a = d / WGS_A, sl = sin(la * RAD), cl = cos(la * RAD), so = sin(lo * RAD), co = cos(lo * RAD); V3 p = v3(cl * co, cl * so, sl), E = v3(-so, co, 0), N = v3(-sl * co, -sl * so, cl), t = vadd(vmul(E, e / d), vmul(N, n / d)), q, w; double b0 = atan2(e, n), b1;
+    q = vadd(vmul(p, cos(a)), vmul(t, sin(a))); w = vsub(vmul(t, cos(a)), vmul(p, sin(a)));
+    la = atan2(q.z, hypot(q.x, q.y)); lo = atan2(q.y, q.x); E = v3(-sin(lo), cos(lo), 0); N = vcross(q, E); b1 = atan2(vdot(w, E), vdot(w, N));
+    mpf_set_d(cam.at.lat, la / RAD); mpf_set_d(cam.at.lon, lo / RAD); cam.az += (b1 - b0) / RAD;
+  }
+  cam.az = fmod(cam.az + 720, 360); lo = mpf_get_d(cam.at.lon); if (lo > 180) mpf_sub_ui(cam.at.lon, cam.at.lon, 360); if (lo < -180) mpf_add_ui(cam.at.lon, cam.at.lon, 360);
   dirty = 1;
 }
-CMD(pan)
+
+/* ---- gliding. What is asked for by the mouse is owed, and paid off a part each frame, so everything starts and
+   stops softly and still ends exactly where it was told to. Keys that are held push toward a speed instead. The speed
+   is in screens a second, so it is a crawl beside a ruler and a continent a second from space. */
+int boost; static int live;
+static struct { double r, f, az, tilt, zoom, zx, zy, ala, alo, aup; int anchor; double vr, vf, cr, cf, coast, h[4]; } owe;
+static struct { int on; double t, T, D, w0, w1, r0, S, up0, up1, az0, daz, tilt0, tilt1; V3 p, q; Geo to; double dist; } fl;
+void cmd_live(void) { live = 1; }
+static int gliding(void) { return live && !depth && VAR(V_GLIDE) > 0; }
+static void pan_px(double r, double f)                                       /* pixels to the right and up the screen */
 {
-  double r, f, k, a = cam.az * RAD; NEED(3, "pan RIGHT FORWARD      pixels, or lengths like 20m")
-  if (number(argv[1], &r) && number(argv[2], &f)) { k = (cam.walk ? 3 : fmin(cam.dist, 2e7)) / view.fy * (view.h > 0 ? (double)view.h / win_h : 1); r *= k; f *= k / fmax(cos(cam.tilt * RAD), .25); }
-  else { r = len_d(argv[1], 0); f = len_d(argv[2], 0); }
+  double k = (cam.walk ? fmax(cam.up, .3) * 1.5 : fmin(cam.dist, 2e7)) / view.fy, a = cam.az * RAD; r *= k; f *= k / (cam.walk ? 1 : fmax(cos(cam.tilt * RAD), .25));
   shift(r * cos(a) + f * sin(a), -r * sin(a) + f * cos(a));
 }
-CMD(orbit) { NEED(3, "orbit HEADING TILT      degrees to turn by") cam.az = fmod(cam.az + atof(argv[1]) + 720, 360); cam.tilt = clampd(cam.tilt + atof(argv[2]), 0, cam.walk ? 179 : 89.9); dirty = 1; }
-CMD(zoom)
+static void turn_by(double az, double tilt) { cam.az = fmod(cam.az + az + 720, 360); cam.tilt = clampd(cam.tilt + tilt, 0, cam.walk ? 179 : 89.9); dirty = 1; }
+static void anchor(double x, double y)                                       /* the place that is to stay put on the screen */
 {
-  double f, d; Pick p; NEED(2, "zoom FACTOR [X Y]      above 1 goes nearer, keeping the pixel X Y still") f = atof(argv[1]); if (!(f > 0)) return;
-  if (cam.walk) { cmdf("set fov %g", VAR(V_FOV) / f); return; }
+  Pick p; owe.zx = x; owe.zy = y; owe.anchor = pick(x, y, win_w, win_h, &p) && p.dist < 3e7;
+  if (owe.anchor) { owe.ala = p.lat; owe.alo = p.lon; owe.aup = p.kind > 1 ? fmax(p.alt - ground(p.lat, p.lon, .01), 0) : 0; }
+}
+static void zoom_by(double f)                                                /* above 1 goes nearer */
+{
+  double d;
+  if (cam.walk) { cam.up = clampd(cam.up / f, .05, 2e7); dirty = 1; return; }
   d = clampd(cam.dist / f, 1e-4, 6e7); f = cam.dist / d;
-  if (argc > 3 && pick(atof(argv[2]), atof(argv[3]), win_w, win_h, &p) && p.dist < 3e7) {
-    double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), dl = p.lon - lo, up = p.alt - ground(p.lat, p.lon, .01); if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
-    if (fabs(dl) < 60) shift(dl * (1 - 1 / f) * m_per_lon(la), (p.lat - la) * (1 - 1 / f) * m_per_lat(la));
-    cam.up += ((p.kind > 1 ? fmax(up, 0) : 0) - cam.up) * (1 - 1 / f);
+  if (owe.anchor) {
+    double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), dl = owe.alo - lo; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+    if (fabs(dl) < 60) shift(dl * (1 - 1 / f) * m_per_lon(la), (owe.ala - la) * (1 - 1 / f) * m_per_lat(la));
+    cam.up += (owe.aup - cam.up) * (1 - 1 / f);
   }
   cam.dist = d; dirty = 1;
 }
+static void stop(void) { memset(&owe, 0, sizeof owe); fl.on = 0; }
+
+/* a flight from where the camera was to where it is now: up, across and down in one curve, at a steady apparent speed
+   (van Wijk and Nuij, "Smooth and efficient zooming and panning", 2003) */
+#define RHO 1.4
+static void flight(const Cam *from)
+{
+  double la0 = mpf_get_d(from->at.lat), lo0 = mpf_get_d(from->at.lon), la1 = mpf_get_d(cam.at.lat), lo1 = mpf_get_d(cam.at.lon), b0, b1, r1;
+  if (!fl.T) geo_init(&fl.to);
+  geo_set(&fl.to, &cam.at); fl.dist = cam.dist; fl.p = v3(cos(la0 * RAD) * cos(lo0 * RAD), cos(la0 * RAD) * sin(lo0 * RAD), sin(la0 * RAD)); fl.q = v3(cos(la1 * RAD) * cos(lo1 * RAD), cos(la1 * RAD) * sin(lo1 * RAD), sin(la1 * RAD));
+  fl.D = 2 * asin(fmin(vlen(vsub(fl.p, fl.q)) / 2, 1)) * WGS_A; fl.w0 = from->dist; fl.w1 = cam.dist; fl.up0 = from->up; fl.up1 = cam.up; fl.az0 = from->az; fl.daz = remainder(cam.az - from->az, 360); fl.tilt0 = from->tilt; fl.tilt1 = cam.tilt;
+  if (fl.D < 1e-5 * fmin(fl.w0, fl.w1)) { fl.D = 0; fl.r0 = 0; fl.S = fabs(log(fl.w1 / fl.w0)) / RHO; }
+  else {
+    double p2 = RHO * RHO, p4 = p2 * p2, d2 = fl.w1 * fl.w1 - fl.w0 * fl.w0; b0 = (d2 + p4 * fl.D * fl.D) / (2 * fl.w0 * p2 * fl.D); b1 = (d2 - p4 * fl.D * fl.D) / (2 * fl.w1 * p2 * fl.D);
+    fl.r0 = -asinh(b0); r1 = -asinh(b1); fl.S = (r1 - fl.r0) / RHO;
+  }
+  fl.T = clampd(fmax(fl.S / 3.2, fmax(fabs(fl.daz), fabs(fl.tilt1 - fl.tilt0)) / 90), .35, 4.5) / clampd(VAR(V_SPEED), .2, 5); fl.t = 0; fl.on = 1; { double k = owe.anchor; memset(&owe, 0, sizeof owe); (void)k; }
+  geo_set(&cam.at, &from->at); cam.dist = from->dist; cam.up = from->up; cam.az = from->az; cam.tilt = from->tilt; cam.ground = from->ground;
+}
+static void fly_on(double dt)
+{
+  double x, e, u, w, th = fl.D / WGS_A, lim; V3 p;
+  if ((fl.t += dt / fl.T) >= 1) { geo_set(&cam.at, &fl.to); cam.dist = fl.dist; cam.up = fl.up1; cam.az = fmod(fl.az0 + fl.daz + 720, 360); cam.tilt = fl.tilt1; fl.on = 0; dirty = 1; return; }
+  x = fl.t; e = x * x * x * (x * (6 * x - 15) + 10); x = e * fl.S;
+  if (fl.D > 0) { w = fl.w0 * cosh(fl.r0) / cosh(RHO * x + fl.r0); u = fl.w0 / (RHO * RHO) * (cosh(fl.r0) * tanh(RHO * x + fl.r0) - sinh(fl.r0)) / fl.D; } else { w = fl.w0 * pow(fl.w1 / fl.w0, e); u = e; }
+  u = clampd(u, 0, 1);
+  if (th > 1e-9) { double s = sin(th); p = s > 1e-6 ? vadd(vmul(fl.p, sin((1 - u) * th) / s), vmul(fl.q, sin(u * th) / s)) : vadd(vmul(fl.p, 1 - u), vmul(fl.q, u)); } else p = vadd(vmul(fl.p, 1 - u), vmul(fl.q, u));
+  mpf_set_d(cam.at.lat, atan2(p.z, hypot(p.x, p.y)) / RAD); mpf_set_d(cam.at.lon, atan2(p.y, p.x) / RAD);
+  cam.dist = fmin(w, 6e7); cam.up = fl.up0 + (fl.up1 - fl.up0) * e; cam.az = fmod(fl.az0 + fl.daz * e + 720, 360); cam.tilt = fl.tilt0 + (fl.tilt1 - fl.tilt0) * e;
+  lim = w > 3e5 ? fmax(75 * (1 - log10(w / 3e5) / 1.6), 0) : 90; if (cam.tilt > lim) { double k = fabs(2 * fl.t - 1); k = k * k * k; cam.tilt = lim + (cam.tilt - lim) * k; }    /* high up, look down */
+  dirty = 1;
+}
+
+CMD(pan)
+{
+  double r, f, a = cam.az * RAD; NEED(3, "pan RIGHT FORWARD      pixels, or lengths like 20m") fl.on = 0;
+  if (number(argv[1], &r) && number(argv[2], &f)) { if (gliding()) { owe.r += r; owe.f += f; dirty = 1; } else pan_px(r, f); return; }
+  r = len_d(argv[1], 0); f = len_d(argv[2], 0); shift(r * cos(a) + f * sin(a), -r * sin(a) + f * cos(a));
+}
+CMD(orbit) { NEED(3, "orbit HEADING TILT      degrees to turn by") fl.on = 0; if (gliding()) { owe.az += atof(argv[1]); owe.tilt += atof(argv[2]); dirty = 1; } else turn_by(atof(argv[1]), atof(argv[2])); }
+CMD(zoom)
+{
+  double f; NEED(2, "zoom FACTOR [X Y]      above 1 goes nearer, keeping the pixel X Y still") f = atof(argv[1]); if (!(f > 0)) return;
+  fl.on = 0; if (argc > 3) { double x = atof(argv[2]), y = atof(argv[3]); if (!owe.anchor || fabs(owe.zoom) < .01 || hypot(x - owe.zx, y - owe.zy) > 4) anchor(x, y); } else owe.anchor = 0;
+  if (gliding()) { owe.zoom = clampd(owe.zoom + log(f), -6, 6); dirty = 1; } else zoom_by(f);
+}
+/* between looking at a place from outside and being somewhere looking out, without the picture changing */
+static void fly_to_eye(void) { mpf_set_d(cam.at.lat, view.eyelat); mpf_set_d(cam.at.lon, view.eyelon); cam.ground = ground(view.eyelat, view.eyelon, .01); cam.up = fmax(view.eyealt - cam.ground, .05); cam.walk = 1; }
+static void eye_to_orbit(void)
+{
+  Pick p; double d = fmax(cam.up, .3) * 6, a = cam.az * RAD; cam.walk = 0; cam.tilt = fmin(cam.tilt, 89);
+  if (pick(win_w / 2., win_h / 2., win_w, win_h, &p) && p.dist < fmax(cam.up, 1) * 60) { mpf_set_d(cam.at.lat, p.lat); mpf_set_d(cam.at.lon, p.lon); cam.ground = ground(p.lat, p.lon, .01); cam.up = p.kind > 1 ? fmax(p.alt - cam.ground, 0) : 0; cam.dist = p.dist; }
+  else { shift(sin(a) * d, cos(a) * d); cam.ground = ground(mpf_get_d(cam.at.lat), mpf_get_d(cam.at.lon), .01); cam.up = 0; cam.dist = d; }
+}
 CMD(walk)
 {
-  (void)argv; cam.walk = argc > 1 ? atoi(argv[1]) : !cam.walk; dirty = 1;
-  if (cam.walk) { cam.up = 1.7; if (cam.tilt < 60) cam.tilt = 88; con_print("on foot, eyes 1.7 m up: wasd walks, drag looks, f gets back in the air"); }
-  else { cam.up = 0; cam.dist = 40; cam.tilt = 60; vars[V_FOV].v = 50; }
+  int on = argc > 1 ? atoi(argv[1]) : !cam.walk; dirty = 1; stop(); if (!view.w) view_set(win_w, win_h);
+  if (on) { if (!cam.walk) fly_to_eye(); if (cam.tilt < 60) cam.tilt = 88; if (gliding()) owe.zoom = log(cam.up / 1.7); else cam.up = 1.7; con_print("on foot, eyes 1.7 m up. The wheel and space lift you off, f gets back to looking from outside"); }
+  else if (cam.walk) eye_to_orbit();
+}
+CMD(fly)
+{
+  int on = argc > 1 ? atoi(argv[1]) : !cam.walk; dirty = 1; stop(); if (!view.w) view_set(win_w, win_h);
+  if (on && !cam.walk) { fly_to_eye(); con_print("flying: w goes where you look, drag to look, space up, c down, shift faster, f to stop"); } else if (!on && cam.walk) eye_to_orbit();
 }
 CMD(select) { int i; if (argc < 2) { sel = -1; dirty = 1; return; } if (!strcmp(argv[1], "next") || !strcmp(argv[1], "prev")) { if (nents) sel = ((sel < 0 ? (*argv[1] == 'n' ? -1 : 0) : sel) + (*argv[1] == 'n' ? 1 : nents - 1)) % nents; } else if ((i = which(argv[1])) >= 0) sel = i; dirty = 1; }
 CMD(click)
@@ -425,7 +506,30 @@ CMD(clear) { (void)argc; (void)argv; wiped = 1; if (!depth) keep_clear(); if (ne
 CMD(undo) { char *t; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; } t = undo_[--undo_n].t; keep_use(undo_[undo_n].of); quiet++; ents_clear(); run_text(t); quiet--; free(t); ents_work_out(); dirty = 1; con_print("undone"); }
 CMD(shot);
 CMD(echo) { char b[1000] = ""; int i; for (i = 1; i < argc; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", i > 1 ? " " : "", argv[i]); con_print("%s", b); }
-CMD(time) { uint32_t *px = malloc((size_t)win_w * win_h * 4); int i, n = argc > 1 ? clampd(atoi(argv[1]), 1, 1000) : 10; double t = 0; for (i = 0; i < n; i++) { render(px, win_w, win_h, win_w, 1); t += render_ms; } free(px); con_print("%.1f ms a frame at %dx%d: %d triangles, %d patches of ground", t / n, win_w, win_h, render_tris, render_patches); dirty = 1; }
+CMD(time)
+{
+  uint32_t *px = malloc((size_t)win_w * win_h * 4); int i, q, n = argc > 1 ? clampd(atoi(argv[1]), 1, 1000) : 10; double t = 0, u;
+  for (i = 0; i < n; i++) { render(px, win_w, win_h, win_w, 1); t += render_ms; }
+  con_print("%dx%d, %d triangles, %d patches of ground. %.1f ms a frame in full", win_w, win_h, render_tris, render_patches, t / n);
+  for (q = 0; q <= 5; q++) { for (t = u = i = 0; i < n; i++) { render_fast(px, win_w, win_h, win_w, q, 5); t += render_ms; u += render_shade_ms; } con_print("  moving, sharpness %d: %.1f ms, %.1f of it pixels", 5 - q, t / n, u / n); }
+  free(px); dirty = 1;
+}
+/* fly about, sixty frames to the second, and look for holes in the ground, jumps, and frames that took too long */
+CMD(tryout)
+{
+  static const char *const TRIP[] = { "goto yard 24m 12 70", "goto big_blue 620m 25 72", "goto washington 4km 80 65", "goto 37.5 -77 20000km 0 0", "goto 27.99 86.92 60km 0 70", "goto -33.86 151.2 9km 200 75", "+forward", "+forward", "goto 37.5 -77 12000km 0 0", "+forward", "+forward", "+left", "goto yard_ruler 5in 20 45", "zoom .0001", "pan 4000 900", "fly 1", "+forward", "+rise", "+forward", "fly 0", "goto shipyard 9km 20 55" };
+  uint32_t *px = malloc((size_t)win_w * win_h * 4); size_t i; int f, was = live, n = 0, holes = 0, bad = 0, late = 0; double worst = 0, sum = 0, jump = 0; live = 1; stop();
+  for (i = 0; i < (argc > 2 ? (size_t)argc - 2 : sizeof TRIP / sizeof *TRIP); i++) {
+    const char *leg = argc > 2 ? argv[i + 2] : TRIP[i]; cmd(leg);
+    for (f = 0; f < 100 && (f < 60 || fl.on); f++) {
+      V3 a = view.eyed, d; double h = fmax(view.eyealt - view.ground, .01); int k; cmd_frame(1 / 60. * (fl.on ? 2 : 1)); render_fast(px, win_w, win_h, win_w, 2, 5); k = render_holes(); n++; if (k) { bad++; holes += k; }
+      if (argc > 1 && n % (argc > 2 ? 10 : 25) < (argc > 2 ? 2 : 1)) { char s[600]; if (rt_on) rt_read(px, win_w); snprintf(s, sizeof s, "%s/%04d.png", argv[1], n); png_write(s, px, win_w, win_h); }
+      d = vsub(view.eyed, a); if (n > 1) jump = fmax(jump, vlen(d) / fmax(h, view.eyealt - view.ground)); sum += render_ms; worst = fmax(worst, render_ms); late += render_ms > 34;
+    }
+    if (*leg == '+') { char b[32]; snprintf(b, sizeof b, "-%s", leg + 1); cmd(b); }
+  }
+  live = was; stop(); free(px); con_print("%d frames, %d with holes (%d pixels); %.1f ms each, %.0f at worst, %d over 34; the eye never went more than %.2f of its height in one", n, bad, holes, sum / n, worst, late, jump);
+}
 CMD(quit) { (void)argc; (void)argv; quit = 1; }
 
 /* ---- keys ---- */
@@ -453,7 +557,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism loft board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
   { "exec", c_exec, "FILE   do the commands in it" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
-  { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" },
+  { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
   { "save", c_save, "[FILE]   the whole world in one file" }, { "load", c_load, "FILE" }, { "keep", c_keep, "write down what was placed; the window does it by itself" }, { "revert", c_revert, "the world as it came, without what was placed" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
@@ -500,14 +604,34 @@ void cmd_key(const char *key, int down)
   else if (down) cmd(b->line);
 }
 
+void cmd_let_go(double since) { if (gliding() && since < .06 && hypot(owe.cr, owe.cf) > 60) { owe.coast = 1; } else owe.cr = owe.cf = 0; }
 void cmd_frame(double dt)
 {
-  double k = dt * VAR(V_SPEED), x = held[3] - held[2], y = held[0] - held[1], s = win_h * .9 * k;
-  keep_tick();
-  if (cam.walk) { double v = 1.4 * k * 3; if (x || y) { double a = cam.az * RAD; shift((x * cos(a) + y * sin(a)) * v, (-x * sin(a) + y * cos(a)) * v); } if (held[10] || held[11]) { cam.up = clampd(cam.up * exp((held[10] - held[11]) * k * 1.5), .05, 5000); dirty = 1; } }
-  else if (x || y) { double c = fmax(cos(cam.tilt * RAD), .25); cmdf("pan %.4f %.4f", x * s, y * s * c); }
-  if (held[5] - held[4] || held[6] - held[7]) cmdf("orbit %.4f %.4f", (held[5] - held[4]) * 70 * k, (held[6] - held[7]) * 50 * k);
-  if (held[8] - held[9]) cmdf("zoom %.6f", exp((held[8] - held[9]) * 1.8 * k));
+  double sp = VAR(V_SPEED) * (boost ? 4 : 1), G = VAR(V_GLIDE), s = win_h * 1.1, k, want[6]; int i;
+  keep_tick(); if (!live) return;
+  want[0] = (held[3] - held[2]) * s * sp; want[1] = (held[0] - held[1]) * s * sp;
+  want[2] = (held[5] - held[4]) * 75.; want[3] = (held[6] - held[7]) * 50.; want[4] = (held[8] - held[9] + held[11] - held[10]) * 1.9 * sp;
+  if (fl.on) { for (i = 0; i < 5; i++) if (want[i]) break; if (i < 5) fl.on = 0; else fly_on(dt); }
+  k = G > 0 ? 1 - exp(-dt / (.14 * G)) : 1;                                  /* held keys: toward that speed */
+  owe.vr += (want[0] - owe.vr) * k; owe.vf += (want[1] - owe.vf) * k; for (i = 0; i < 3; i++) owe.h[i] += (want[2 + i] - owe.h[i]) * k;
+  if (want[0] || want[1]) owe.coast = 0;
+  if (hypot(owe.vr, owe.vf) > 1.5 || want[0] || want[1]) {
+    double c = cam.walk ? 1 : fmax(cos(cam.tilt * RAD), .25), f = owe.vf * dt;
+    if (cam.walk && fabs(cam.tilt - 90) > 12) { double q = fmax(cam.up, .3) * 1.5 / view.fy * f, v = -cos(cam.tilt * RAD); cam.up = clampd(cam.up * exp(clampd(q * v / fmax(cam.up, .3), -.3, .3)), .05, 2e7); f *= sin(cam.tilt * RAD); }     /* flying: up or down where you look */
+    pan_px(owe.vr * dt, f * c);
+  } else owe.vr = owe.vf = 0;
+  if (fabs(owe.h[0]) > .05 || fabs(owe.h[1]) > .05) turn_by(owe.h[0] * dt, owe.h[1] * dt);
+  if (fabs(owe.h[2]) > .002) { if (!owe.zoom) owe.anchor = 0; zoom_by(exp(owe.h[2] * dt)); }
+  if (owe.r || owe.f) {                                                      /* the mouse: catch up with it, and remember how fast it was going */
+    double q = G > 0 ? 1 - exp(-dt / (.045 * G)) : 1, r = owe.r * q, f = owe.f * q; if (hypot(owe.r - r, owe.f - f) < .05) { r = owe.r; f = owe.f; }
+    owe.r -= r; owe.f -= f; pan_px(r, f); owe.coast = 0; q = 1 - exp(-dt / .06); owe.cr += (r / dt - owe.cr) * q; owe.cf += (f / dt - owe.cf) * q;
+  } else if (owe.coast) { double q = exp(-dt / (.45 * G + .01)); pan_px(owe.cr * dt, owe.cf * dt); owe.cr *= q; owe.cf *= q; if (hypot(owe.cr, owe.cf) < 6) owe.coast = owe.cr = owe.cf = 0; }
+  if (owe.az || owe.tilt) { double q = G > 0 ? 1 - exp(-dt / (.06 * G)) : 1, a = owe.az * q, t = owe.tilt * q; if (fabs(owe.az - a) + fabs(owe.tilt - t) < .01) { a = owe.az; t = owe.tilt; } owe.az -= a; owe.tilt -= t; turn_by(a, t); }
+  if (owe.zoom) { double q = G > 0 ? 1 - exp(-dt / (.10 * G)) : 1, z = owe.zoom * q; if (fabs(owe.zoom - z) < .001) z = owe.zoom; owe.zoom -= z; zoom_by(exp(z)); }
+  { static int was; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), h = cam.walk ? cam.up : cam.dist, g = ground(la, lo, h * .03), d = g - cam.ground;     /* ride over the bumps */
+    if (!was || !G) cam.ground = g; else if (fabs(d) > h * 2e-4) { cam.ground += d * (1 - exp(-dt / (.12 * G))); dirty = 1; } else cam.ground = g;
+    if (cam.walk && cam.ground + cam.up < g + fmin(cam.up, 1.7) * .5) cam.ground = g + fmin(cam.up, 1.7) * .5 - cam.up;
+    was = cam.glide = 1; }
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
 }
 
@@ -525,7 +649,7 @@ int cmd_complete(const char *s, char *out, size_t n)
 void cmd_start(void)
 {
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
-    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f walk", "z undo", "p shot", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
+    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select" };
   size_t i; const char *r = getenv("PATHWIRE");
   if (r) snprintf(root, sizeof root, "%s", r);

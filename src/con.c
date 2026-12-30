@@ -60,11 +60,12 @@ typedef struct { uint32_t *p; int w, h; } Fb;
 static inline void blend(uint32_t *d, uint32_t c, int a)                      /* a 0..256 */
 {
   uint32_t rb = *d & 0xff00ff, g = *d & 0xff00; rb += (((c & 0xff00ff) - rb) * a >> 8) & 0xff00ff; (void)rb;
-  { int r = *d >> 16 & 255, gg = g >> 8, b = *d & 255; r += (((int)(c >> 16 & 255) - r) * a) >> 8; gg += (((int)(c >> 8 & 255) - gg) * a) >> 8; b += (((int)(c & 255) - b) * a) >> 8; *d = r << 16 | gg << 8 | b; }
+  { int r = *d >> 16 & 255, gg = g >> 8, b = *d & 255; r += (((int)(c >> 16 & 255) - r) * a) >> 8; gg += (((int)(c >> 8 & 255) - gg) * a) >> 8; b += (((int)(c & 255) - b) * a) >> 8; if (over_lo) { int o = *d >> 24; o += ((255 - o) * a) >> 8; *d = (uint32_t)o << 24; } else *d = 0; *d |= r << 16 | gg << 8 | b; }
 }
 static void rect(Fb *f, int x, int y, int w, int h, uint32_t c, int a)
 {
   int i, j, x1 = x + w > f->w ? f->w : x + w, y1 = y + h > f->h ? f->h : y + h; if (x < 0) x = 0; if (y < 0) y = 0;
+  if (over_lo && x < x1) for (j = y; j < y1; j++) { if (x < over_lo[j]) over_lo[j] = x; if (x1 > over_hi[j]) over_hi[j] = x1; }
   for (j = y; j < y1; j++) for (i = x; i < x1; i++) blend(&f->p[(size_t)j * f->w + i], c, a);
 }
 static void txt(Fb *f, int x, int y, const char *s, int k, uint32_t c, int shadow)
@@ -153,26 +154,35 @@ static void draw_labels(Fb *f, int k)
   free(o);
 }
 
+/* road names. Each stays where it was put for as long as that place is in the picture; now and then roads without one get one */
 static void draw_roads(Fb *f, int k)
 {
-  double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), R = fmin(cam.dist * 1.2, 1.5e5), dy = R / 111000, dx = dy / fmax(cos(la * RAD), .1); int i, j, m = 0, maxc = cam.dist < 1500 ? 5 : cam.dist < 6000 ? 3 : cam.dist < 25000 ? 2 : cam.dist < 6e4 ? 1 : 0; static struct { int name, cls; double x, y, d; } best[64];
-  if (cam.dist > 3e5 || cam.dist < 12 || !VAR(V_ROADS)) return;
-  for (i = 0; i < nlines; i++) {
-    const Line *l = &lines[i]; const char *nm = line_names[l->name]; int b;
-    if ((l->cls > maxc && l->cls != 6) || !*nm || strlen(nm) > 26 || l->la1 < la - dy || l->la0 > la + dy || l->lo1 < lo - dx || l->lo0 > lo + dx) continue;
-    for (b = 0; b < m && best[b].name != l->name; b++) ;
-    if (b == 64) continue;
-    if (b == m) { best[m].name = l->name; best[m].cls = l->cls; best[m++].d = 1e30; }
-    for (j = 0; j < l->n; j += 1 + l->n / 400) {
-      double x, y, d; const double *p = l->pt + 2 * j; if (fabs(p[0] - la) > dy || fabs(p[1] - lo) > dx || !spot(f, on_ground(p[0], p[1], 0), &x, &y) || x < 40 || y < 60 || x > f->w - 40 || y > f->h - 60) continue;
-      d = hypot(x - f->w / 2., y - f->h / 2.) ; if (d < f->h * .12) d += f->h * .3; if (d < best[b].d) { best[b].d = d; best[b].x = x; best[b].y = y; }
+  static struct { int name, cls; double la, lo, x, y; } at[64]; static int n, turn; static double la_, lo_, dist_, az_;
+  double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), h = cam.walk ? cam.up * 4 : cam.dist, R = fmin(h * 1.2, 1.5e5), dy = R / 111000, dx = dy / fmax(cos(la * RAD), .1); int i, j, m, maxc = h < 1500 ? 5 : h < 6000 ? 3 : h < 25000 ? 2 : h < 6e4 ? 1 : 0, moved; struct { int name, cls; double la, lo, d; } best[64];
+  if (h > 3e5 || h < 12 || !VAR(V_ROADS)) { n = 0; return; }
+  for (i = j = 0; i < n; i++) if (at[i].cls <= maxc && spot(f, on_ground(at[i].la, at[i].lo, 0), &at[i].x, &at[i].y) && at[i].x > 20 && at[i].y > 40 && at[i].x < f->w - 20 && at[i].y < f->h - 40) at[j++] = at[i];
+  n = j; moved = la != la_ || lo != lo_ || cam.dist != dist_ || cam.az != az_; la_ = la; lo_ = lo; dist_ = cam.dist; az_ = cam.az;
+  if (moved ? turn++ % 12 == 0 : turn) {                                     /* and once more when it comes to rest */
+    if (!moved) turn = 0;
+    for (i = m = 0; i < nlines; i++) {
+      const Line *l = &lines[i]; const char *nm = line_names[l->name]; int b, step;
+      if (l->cls > maxc || !*nm || l->la1 < la - dy || l->la0 > la + dy || l->lo1 < lo - dx || l->lo0 > lo + dx || strlen(nm) > 26) continue;
+      for (b = 0; b < n && at[b].name != l->name; b++) ;
+      if (b < n) continue;
+      for (b = 0; b < m && best[b].name != l->name; b++) ;
+      if (b == 64) continue;
+      if (b == m) { best[m].name = l->name; best[m].cls = l->cls; best[m++].d = 1e30; }
+      for (step = 1 + l->n / 200, j = 0; j < l->n; j += step) {
+        double x, y, d; const double *p = l->pt + 2 * j; if (fabs(p[0] - la) > dy || fabs(p[1] - lo) > dx || !spot(f, on_ground(p[0], p[1], 0), &x, &y) || x < 60 || y < 80 || x > f->w - 60 || y > f->h - 80) continue;
+        d = hypot(x - f->w / 2., y - f->h / 2.); if (d < f->h * .12) d += f->h * .3; if (d < best[b].d) { best[b].d = d; best[b].la = p[0]; best[b].lo = p[1]; }
+      }
     }
+    for (i = 0; i <= 5; i++) for (j = 0; j < m && n < 64; j++) if (best[j].cls == i && best[j].d < 1e29) { at[n].name = best[j].name; at[n].cls = i; at[n].la = best[j].la; at[n].lo = best[j].lo; if (spot(f, on_ground(at[n].la, at[n].lo, 0), &at[n].x, &at[n].y)) n++; }
   }
-  for (i = 0; i <= 6; i++) for (j = 0; j < m; j++) if (best[j].cls == i && best[j].d < 1e29) {
-    const char *s = line_names[best[j].name]; int w = txw(s, 1), x = best[j].x - w / 2, y = best[j].y - 6, inter = s[0] == 'I' && s[1] == '-'; (void)k;
+  for (i = 0; i <= 5; i++) for (j = 0; j < n; j++) if (at[j].cls == i) {
+    const char *s = line_names[at[j].name]; int w = txw(s, 1), x = at[j].x - w / 2, y = at[j].y - 6, inter = s[0] == 'I' && s[1] == '-'; (void)k;
     if (!room(x - 3, y - 2, w + 6, 16)) continue;
-    if (i == 6) txt(f, x, y, s, 1, 0xa9d4ee, 1);
-    else if (i < 3) { rect(f, x - 4, y - 2, w + 8, 16, inter ? 0x1f3f8a : 0xf6f3e8, 235); if (inter) rect(f, x - 4, y - 2, w + 8, 3, 0xb8252c, 256); txt(f, x, y + inter, s, 1, inter ? 0xffffff : 0x22262a, 0); }
+    if (i < 3) { rect(f, x - 4, y - 2, w + 8, 16, inter ? 0x1f3f8a : 0xf6f3e8, 235); if (inter) rect(f, x - 4, y - 2, w + 8, 3, 0xb8252c, 256); txt(f, x, y + inter, s, 1, inter ? 0xffffff : 0x22262a, 0); }
     else txt(f, x, y, s, 1, 0xf2efe4, 1);
   }
 }

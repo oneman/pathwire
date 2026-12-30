@@ -96,6 +96,14 @@ float  noise2(double x, double y);                     /* 0..1, smooth, one bump
 void   blocks_settle(void);                            /* put each building on the ground */
 void   block_triangulate(Block *b);
 
+/* ---- trees.c ---- */
+typedef struct { double lat, lon; float h, r, turn; int kind; } Tree;
+void   trees_start(void);
+int    trees_in(double lat0, double lon0, double dla, double dlo, Tree **out);
+double canopy(double la, double lo, double res);
+void clearings(const float *seg, int n, double mx, double my, int m, unsigned char *clear);
+int    tree_mesh(int kind, float (**v)[3], uint32_t **info);
+
 /* ---- ent.c: what is on it ---- */
 enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD, P_LOFT };
 enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
@@ -145,7 +153,8 @@ void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, con
 /* ---- render.c ---- */
 typedef struct {
   Geo at; double up, dist, az, tilt, fov;    /* what is looked at, how far above the ground it is, and from where */
-  int walk;                                  /* standing at `at`, looking az, tilt */
+  int walk;                                  /* the eye is at `at`, up above it, looking az, tilt */
+  int glide; double ground;                  /* glide: use this for the height of the ground there, not the bumps themselves */
 } Cam;
 extern Cam cam;
 typedef struct {                             /* one frame's view, worked out from cam */
@@ -157,10 +166,34 @@ typedef struct { int kind, i; double lat, lon, alt, dist; V3 rel; } Pick;   /* k
 void render_start(int threads);
 void view_set(int w, int h);
 int  render(uint32_t *out, int w, int h, int stride, int reset);  /* returns samples so far */
+void render_fast(uint32_t *out, int w, int h, int stride, int less, double ms);
+double render_less_cost(int from, int to);
+int  render_holes(void);
+int  render_slow(uint32_t *out, int w, int h, int stride, int reset, double ms);
 int  pick(double x, double y, int w, int h, Pick *p);   /* window pixels, last frame */
 int  project(V3 rel, double *x, double *y);             /* eye-relative to view pixels; 0 = behind */
 void ground_changed(void);
-extern double render_ms; extern int render_tris, render_patches;
+extern double render_ms, render_shade_ms; extern int render_tris, render_patches, render_pending;
+
+void parallel(int n, void (*f)(int i, int thread));      /* f for every i below n, on every core */
+int  ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, int **cell);
+extern double grid_lat, grid_lon;
+
+/* ---- rt.c: the same picture by ray tracing, on a graphics card that can. render(), render_fast() and pick() use it when rt_on ---- */
+extern int rt_on; extern char rt_name[256]; extern double rt_ms, rt_cpu_ms, rt_scale;   /* what the last frame took on the card, and here; how much of the window's width was worked out */
+int  rt_start(void *xcb, uint32_t win, int must);        /* win 0: no window. must: say why not, and use the processor's Vulkan if that is all there is */
+int  rt_frame(int w, int h, int less, double ms, int show);    /* one while moving; returns how much ground is still to come */
+int  rt_lost(void);                                     /* the graphics card is gone */
+double rt_less_cost(int from, int to);                  /* how much longer a frame takes at one sharpness than at another */
+int  rt_still(int w, int h, int show);                   /* another of the same view, for the average; returns how many so far */
+void rt_again(int w, int h);                             /* only the writing has changed */
+void rt_read(uint32_t *out, int stride);
+int  rt_holes(void);
+int  rt_pick(double x, double y, int w, int h, Pick *p);
+void rt_ground_changed(void);
+uint32_t *rt_over(int w, int h);                         /* clear glass to write on */
+void rt_stop(void);
+extern int *over_lo, *over_hi;                           /* what has been written on in each row of it, NULL for none */
 
 /* ---- touch.c: what lies on what ---- */
 int  ent_top(const Ent *e, double lat, double lon, double *h, V3 *n);    /* how high e's top is there, m above the sea, and which way it faces; 0 = it is not there */
@@ -183,7 +216,7 @@ Base *keep_which(void);  void keep_use(Base *b);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
@@ -197,6 +230,9 @@ void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int  cmd_file(const char *path);
 void cmd_key(const char *key, int down);
 void cmd_frame(double dt);
+void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
+void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
+extern int boost;                       /* shift is held: go faster */
 int  cmd_complete(const char *s, char *out, size_t n);
 void world_text(char **out, size_t *n);
 void word_write(FILE *f, const char *s);           /* quoted if it has to be */
