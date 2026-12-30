@@ -6,6 +6,18 @@ What is in data/, and whose it is. tools/bake.py made all of it from these.
     elsewhere SRTM, GMTED2010 and ETOPO1 among others. Full list of sources and the wording each asks for:
     https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 
+    except these, which are the far side's mountains and come from the Copernicus DEM (GLO-30 and GLO-90):
+    high_asia, himalaya, karakoram, pamir, tian_shan, namcha_barwa, gongga, everest, k2, kangchenjunga,
+    annapurna, manaslu, shishapangma, nanga_parbat, rakaposhi, kailash, kongur, ismoil_somoni,
+    khan_tengri, gongga_shan, aoraki, puncak_jaya, low_s_peak, fuji, klyuchevskaya, southern_alps,
+    papua, kinabalu, japan_alps, kamchatka
+    produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018
+    provided under COPERNICUS by the European Union and ESA; all rights reserved
+    and, for the coarser boxes, the same with "WorldDEM-90" in place of "WorldDEM-30".
+    Thinned and averaged here, so it has been changed.
+    The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability
+    for any use of the Copernicus WorldDEM-30 (or -90). Where it has no tile (open sea) the terrain tiles above fill in.
+
 *.c.pwl  what covers the ground (trees, grass, crops, built up, ...)
     ESA WorldCover 10 m 2021 v200, CC BY 4.0
     (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by the ESA

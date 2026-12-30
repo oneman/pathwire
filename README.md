@@ -10,6 +10,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 |---|---|
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
 | ![Standard objects](doc/yard.jpg) | ![A steel ruler](doc/ruler.jpg) |
+| ![Everest, from the south](doc/everest.jpg) | ![K2](doc/k2.jpg) |
 
 ## Run it
 
@@ -71,12 +72,14 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
 
 ## How rough
 
-* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 10 m in the yard itself. The rest of the world is crude.
+* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 10 m in the yard itself. The rest of the world is crude, about 9 km.
+* On the far side, samples are about 1 km apart from the Hindu Kush to Sichuan, 250 m along the Himalaya, Karakoram, Pamir and Tian Shan and in New Zealand's Southern Alps, Papua, Borneo, Japan and Kamchatka, and 65 m round 25 famous summits: `goto everest 25km 0 70`, `goto k2 14km 20 72`, `goto aoraki`.
+* Those heights are radar, which runs low on sharp summits: usually 40 to 250 m under the published height (Everest is 8729 m here, not 8849). Namcha Barwa is the worst, with the ground at its summit about 1500 m too low. `info everest` has the published height.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 
-To sharpen a place, bake another box of it: see `tools/bake.py`. Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
+To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mountain` where the ground is steep). Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
 
 ## Where things are
 
