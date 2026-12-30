@@ -1,0 +1,42 @@
+/* check.c - the numbers, against values worked out somewhere else. */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "pw.h"
+
+float noise2(double x, double y) { (void)x; (void)y; return .5f; }           /* render.c is not linked in */
+static int bad, n;
+static void near(const char *what, double got, double want, double tol) { int ok = fabs(got - want) <= tol; n++; bad += !ok; printf("%s %-58s %.9g  (%.9g within %g)\n", ok ? "ok  " : "FAIL", what, got, want, tol); }
+static void exact(const char *s, long num, unsigned long den)
+{
+  mpq_t q, w; const char *e; int ok; mpq_init(q); mpq_init(w); mpq_set_si(w, num, den); mpq_canonicalize(w);
+  ok = len_parse(s, &e, q) && !*e && mpq_equal(q, w); n++; bad += !ok; gmp_printf("%s %-58s %Qd m\n", ok ? "ok  " : "FAIL", s, q); mpq_clear(q); mpq_clear(w);
+}
+
+int main(void)
+{
+  double b, la, lo, al; V3 p, s; Enu f; Geo g, h; Fix a, c; char t[64];
+  geo_start();
+  exact("1/8in", 127, 40000); exact("12in", 3048, 10000); exact("3-5/8in", 9207500, 100000000); exact("5ft8in", 17272, 10000); exact("5'8\"", 17272, 10000);
+  exact("-1.5m", -3, 2); exact("85.60mm", 856, 10000); exact("1mi", 1609344, 1000); exact("554ft7-11/32in", 27047317, 160000);
+  near("round the equator, km", 2 * PI * WGS_A / 1e3, 40075.01669, 1e-4); near("round the poles, km", meridian_len() / 1e3, 40007.86292, 1e-4);
+  near("polar radius, m", WGS_B, 6356752.314245, 1e-6);
+  near("Flinders Peak to Buninyong, m (Geoscience Australia, GRS80)", geo_dist(-(37 + 57 / 60. + 3.72030 / 3600), 144 + 25 / 60. + 29.52440 / 3600, -(37 + 39 / 60. + 10.15610 / 3600), 143 + 55 / 60. + 35.38390 / 3600, &b), 54972.271, 1e-3);
+  near("  and its bearing", b, 306 + 52 / 60. + 5.37 / 3600, 1e-5);
+  near("a degree of latitude at the equator, m", m_per_lat(0), 110574.276, 1e-3); near("a degree of longitude at 60, m", m_per_lon(60), 55800.0, .5);
+  p = ecef(38.8895, -77.0353, 100); geodetic(p, &la, &lo, &al); near("there and back: latitude", la, 38.8895, 1e-12); near("  longitude", lo, -77.0353, 1e-12); near("  height", al, 100, 1e-7);
+  /* two things a millionth of a millimetre apart are still that far apart */
+  geo_init(&g); geo_init(&h); fix_init(&a); fix_init(&c); mpf_set_str(g.lat, "37.2341", 10); mpf_set_str(g.lon, "-76.78262", 10); geo_set(&h, &g); mpf_set_str(h.alt, "0.000000001", 10);
+  fix_of_geo(&a, &g); fix_of_geo(&c, &h); near("a nanometre up, nm", vlen(fix_sub(&c, &a)) * 1e9, 1, 1e-9);
+  p = vsub(fix_d(&a), ecef(37.2341, -76.78262, 0)); near("the exact place and the quick one agree, m", vlen(p), 0, 3e-9);
+  /* 2026-06-21 08:24 UTC is the solstice: the sun stands over the tropic */
+  s = sun_dir(1782030240); near("sun's declination at the June 2026 solstice", asin(s.z) / RAD, 23.436, .01);
+  s = sun_dir(1774018000); near("  and at the March equinox, 14:46 UTC on the 20th", asin(s.z) / RAD, 0, .01);
+  /* noon at Greenwich on 2026-12-30: the equation of time is about -2 m 20 s, so the sun is a little east of south */
+  s = sun_dir(1798632000); f = enu_at(51.4779, 0); near("noon sun at Greenwich, degrees up", asin(vdot(s, f.u)) / RAD, 90 - 51.4779 - 23.17, .05);
+  near("  and its bearing", atan2(vdot(s, f.e), vdot(s, f.n)) / RAD, 179.35, .2);
+  len_short(.3048, t, sizeof t, 1); n++; if (strcmp(t, "1 ft 0 in")) { bad++; printf("FAIL %s\n", t); }
+  len_short(.092075, t, sizeof t, 1); n++; if (strcmp(t, "3-5/8 in")) { bad++; printf("FAIL %s\n", t); }
+  printf("%d of %d right\n", n - bad, n);
+  return bad != 0;
+}

@@ -1,0 +1,30 @@
+What is in data/, and whose it is. tools/bake.py made all of it from these.
+
+*.h.pwl  heights
+    Terrain Tiles on AWS (Mapzen / Tilezen "terrarium"), s3://elevation-tiles-prod
+    In the area pathwire covers finely that is mostly USGS 3DEP, courtesy of the U.S. Geological Survey;
+    elsewhere SRTM, GMTED2010 and ETOPO1 among others. Full list of sources and the wording each asks for:
+    https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+*.c.pwl  what covers the ground (trees, grass, crops, built up, ...)
+    ESA WorldCover 10 m 2021 v200, CC BY 4.0
+    (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by the ESA
+    WorldCover consortium. Zanaga et al. 2022, https://doi.org/10.5281/zenodo.7254221
+    Thinned to a coarser grid here, so it has been changed.
+
+*.w.pwl  water
+    From ESA WorldCover (as above) and, for the whole world, Natural Earth (public domain).
+
+lines.pwv  roads; rivers, state and county lines
+    Roads: Overture Maps Foundation, transportation theme, release 2026-12-16.0, which for roads is
+    (c) OpenStreetMap contributors, under the Open Database License (ODbL) 1.0. https://www.openstreetmap.org/copyright
+    Rivers, states, counties: Natural Earth (public domain), https://www.naturalearthdata.com
+
+blocks.pwb  plain buildings
+    Overture Maps Foundation, buildings theme, release 2026-12-16.0: (c) OpenStreetMap contributors, Microsoft,
+    Esri Community Maps contributors and others, under ODbL 1.0. https://docs.overturemaps.org/attribution/
+
+lines.pwv and blocks.pwb are therefore derived databases under the ODbL: pass them on under the same terms and
+keep this notice with them. That covers those two files, not the program.
+
+The fonts in src/ (gui_font.h, font.h, letters.h) and the key names in src/keys.h come from oneman/twentysix.

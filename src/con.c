@@ -1,0 +1,230 @@
+/* con.c - the words on the screen: the console that drops down, and the names and numbers over the picture.
+ *
+ * Text is the 8x12 pixel font from twentysix; names of places are written in
+ * its 5x5 lowercase letters.
+ */
+#include <ctype.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "font.h"
+#include "keys.h"
+#include "letters.h"
+#include "pw.h"
+
+int con_open; static int echo_out = 1;
+#define NLINE 2000
+#define NCOL 200
+static char text_[NLINE][NCOL]; static int nline, page; static char in[NCOL * 2]; static int cur;
+static char *hist[200]; static int nhist, ihist;
+
+void con_print(const char *fmt, ...)
+{
+  char b[4096], *s = b; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
+  if (echo_out) { fputs(b, stdout); fputc('\n', stdout); fflush(stdout); }
+  do { char *e = strchr(s, '\n'); size_t n = e ? (size_t)(e - s) : strlen(s); if (n >= NCOL) n = NCOL - 1; memcpy(text_[nline % NLINE], s, n); text_[nline++ % NLINE][n] = 0; s = e ? e + 1 : NULL; } while (s);
+  dirty |= 2;
+}
+void con_page(int d) { page = clampd(page + d, 0, fmin(nline, NLINE) - 1); dirty |= 2; }
+
+void con_key(int k, int shift, int ctrl)                                     /* evdev code; the same as set 1 for the letters */
+{
+  int n = strlen(in), c = 0;
+  dirty |= 2;
+  switch (k) {
+  case 28: case 96:
+    if (!n) return;
+    con_print("] %s", in);
+    if (!nhist || strcmp(hist[nhist - 1], in)) { if (nhist == 200) { free(hist[0]); memmove(hist, hist + 1, 199 * sizeof *hist); nhist--; } hist[nhist++] = strdup(in); }
+    ihist = nhist; { char l[sizeof in]; strcpy(l, in); *in = 0; cur = page = 0; cmd(l); } return;
+  case 14: if (cur) { memmove(in + cur - 1, in + cur, n - cur + 1); cur--; } return;
+  case 111: if (cur < n) memmove(in + cur, in + cur + 1, n - cur); return;
+  case 15: in[cur] = 0; con_print("] %s", in); cmd_complete(in, in, sizeof in); cur = strlen(in); return;
+  case 103: if (ihist > 0) { strcpy(in, hist[--ihist]); cur = strlen(in); } return;
+  case 108: if (ihist < nhist - 1) strcpy(in, hist[++ihist]); else { ihist = nhist; *in = 0; } cur = strlen(in); return;
+  case 105: if (cur) cur--; return; case 106: if (cur < n) cur++; return; case 102: cur = 0; return; case 107: cur = n; return;
+  case 104: con_page(8); return; case 109: con_page(-8); return;
+  }
+  if (ctrl) { if (k == 22) { *in = 0; cur = 0; } return; }
+  if (k < 64) c = KEY_ASCII[shift != 0][k];
+  if (!c && k < 64) c = KEY_ASCII[0][k];                                      /* shift and space is a space */
+  if (c && n < (int)sizeof in - 2) { memmove(in + cur + 1, in + cur, n - cur + 1); in[cur++] = c; }
+}
+
+/* ------------------------------------------------------------------ drawing on the frame */
+typedef struct { uint32_t *p; int w, h; } Fb;
+static inline void blend(uint32_t *d, uint32_t c, int a)                      /* a 0..256 */
+{
+  uint32_t rb = *d & 0xff00ff, g = *d & 0xff00; rb += (((c & 0xff00ff) - rb) * a >> 8) & 0xff00ff; (void)rb;
+  { int r = *d >> 16 & 255, gg = g >> 8, b = *d & 255; r += (((int)(c >> 16 & 255) - r) * a) >> 8; gg += (((int)(c >> 8 & 255) - gg) * a) >> 8; b += (((int)(c & 255) - b) * a) >> 8; *d = r << 16 | gg << 8 | b; }
+}
+static void rect(Fb *f, int x, int y, int w, int h, uint32_t c, int a)
+{
+  int i, j, x1 = x + w > f->w ? f->w : x + w, y1 = y + h > f->h ? f->h : y + h; if (x < 0) x = 0; if (y < 0) y = 0;
+  for (j = y; j < y1; j++) for (i = x; i < x1; i++) blend(&f->p[(size_t)j * f->w + i], c, a);
+}
+static void txt(Fb *f, int x, int y, const char *s, int k, uint32_t c, int shadow)
+{
+  int r, i;
+  for (; *s; s++, x += FONT_W * k) { const unsigned char *g = font_glyph((unsigned char)*s); for (r = 0; r < FONT_H; r++) for (i = 0; i < FONT_W; i++) if (g[r] & 0x80 >> i) { if (shadow) rect(f, x + i * k + (k + 1) / 2, y + r * k + (k + 1) / 2, k, k, 0x101418, 170); rect(f, x + i * k, y + r * k, k, k, c, 256); } }
+}
+static int txw(const char *s, int k) { return (int)strlen(s) * FONT_W * k; }
+static void small(Fb *f, int x, int y, const char *s, int k, uint32_t c)      /* 5x5; a halo so it reads on anything */
+{
+  int pass, r, i, x0 = x;
+  for (pass = 0; pass < 2; pass++) for (x = x0, i = 0; s[i]; i++, x += 6 * k) if (isalpha((unsigned char)s[i])) for (r = 0; r < 25; r++) if (LETTERS[tolower((unsigned char)s[i]) - 'a'][r / 5][r % 5] == '#') { int m = pass ? 0 : (k + 1) / 2; rect(f, x + r % 5 * k - m, y + r / 5 * k - m, k + 2 * m, k + 2 * m, pass ? c : 0x101418, pass ? 256 : 150); }
+}
+static void line2(Fb *f, double x0, double y0, double x1, double y1, uint32_t c, int a, int wide)
+{
+  double dx = x1 - x0, dy = y1 - y0, l = fmax(fabs(dx), fabs(dy)), t0 = 0, t1 = 1; int i, n;
+#define CUT(p, q) do { double p_ = p, q_ = q; if (p_ == 0) { if (q_ < 0) return; } else { double r_ = q_ / p_; if (p_ < 0) t0 = fmax(t0, r_); else t1 = fmin(t1, r_); } } while (0)
+  CUT(-dx, x0 + 4); CUT(dx, f->w + 4 - x0); CUT(-dy, y0 + 4); CUT(dy, f->h + 4 - y0); if (t0 > t1) return;
+  x0 += t0 * dx; y0 += t0 * dy; l *= t1 - t0; dx *= t1 - t0; dy *= t1 - t0; n = (int)l + 1;
+  for (i = 0; i <= n; i++) rect(f, (int)floor(x0 + dx * i / n) - (wide - 1) / 2, (int)floor(y0 + dy * i / n) - (wide - 1) / 2, wide, wide, c, a);
+}
+
+/* eye-relative to window pixels; how far away */
+static int spot(Fb *f, V3 p, double *x, double *y) { if (!project(p, x, y)) return 0; *x *= (double)f->w / view.w; *y *= (double)f->h / view.h; return 1; }
+static int seen(Fb *f, double x, double y, double d, double slack) { Pick p; if (x < 0 || y < 0 || x >= f->w || y >= f->h) return 0; return !pick(x, y, f->w, f->h, &p) || p.dist > d - slack; }
+
+static struct { int x0, y0, x1, y1; } used[400]; static int nused;
+static int room(int x, int y, int w, int h)
+{
+  int i; for (i = 0; i < nused; i++) if (x < used[i].x1 && x + w > used[i].x0 && y < used[i].y1 && y + h > used[i].y0) return 0;
+  if (nused < 400) { used[nused].x0 = x - 4; used[nused].y0 = y - 2; used[nused].x1 = x + w + 4; used[nused++].y1 = y + h + 2; }
+  return 1;
+}
+
+static V3 on_ground(double la, double lo, double up) { return vsub(ecef(la, lo, ground(la, lo, cam.dist * .002) + up), view.eyed); }
+
+static int end_of(const char *s, V3 *rel, double *la, double *lo)
+{
+  int i = s ? ent_find(s) : -1; char *e;
+  if (i >= 0) { *la = mpf_get_d(ents[i].geo.lat); *lo = mpf_get_d(ents[i].geo.lon); *rel = vadd(ents[i].rel, ents[i].mid); return 1; }
+  if (!s || !strchr(s, ',')) return 0;
+  *la = strtod(s, &e); *lo = strtod(strchr(s, ',') + 1, &e); *rel = on_ground(*la, *lo, 0);
+  return 1;
+}
+
+static void draw_links(Fb *f, int k)
+{
+  int i, j;
+  for (i = 0; i < nents; i++) if (ents[i].link && !ents[i].hide) {
+    V3 a, b, p; double la, lo, la2, lo2, m, x, y, px = 0, py = 0, bx = 0, by = 0; int n = 96, was = 0, mid = 0; char t[96], s[160]; uint32_t c = i == sel ? 0xffe08a : ents[i].hascolor ? ents[i].color : 0xff9d3c;
+    if (!end_of(ents[i].a, &a, &la, &lo) || !end_of(ents[i].b, &b, &la2, &lo2)) continue;
+    m = geo_dist(la, lo, la2, lo2, NULL);
+    for (j = 0; j <= n; j++) {
+      double u = (double)j / n; int ok; p = m > 3000 ? on_ground(la + (la2 - la) * u, lo + (lo2 - lo) * u, m * .0004) : vadd(vmul(a, 1 - u), vmul(b, u));
+      ok = spot(f, p, &x, &y); if (ok && m > 3000 && vlen(p) > 1e5 && !seen(f, clampd(x, 0, f->w - 1), clampd(y, 0, f->h - 1), vlen(p), vlen(p) * .03)) ok = 0;
+      if (ok && was) line2(f, px, py, x, y, c, 220, k > 1 ? 2 : 1);
+      if (ok && j == n / 2) { mid = 1; bx = x; by = y; } if (ok && (j == 0 || j == n)) rect(f, x - 2 * k, y - 2 * k, 4 * k, 4 * k, c, 256);
+      was = ok; px = x; py = y;
+    }
+    if (mid) { len_text(m > 3000 ? m : vlen(vsub(a, b)), t, sizeof t); snprintf(s, sizeof s, "%s%s%s", ents[i].label ? ents[i].label : "", ents[i].label ? "  " : "", t); if (room(bx - txw(s, k) / 2, by - 16 * k, txw(s, k), 12 * k)) { rect(f, bx - txw(s, k) / 2 - 4, by - 16 * k - 2, txw(s, k) + 8, 12 * k + 4, 0x101418, 170); txt(f, bx - txw(s, k) / 2, by - 16 * k, s, k, c, 0); } }
+  }
+}
+
+static int by_show(const void *a, const void *b) { double x = ents[*(const int *)a].show + ents[*(const int *)a].r, y = ents[*(const int *)b].show + ents[*(const int *)b].r; return x > y ? -1 : x < y; }
+
+static void draw_labels(Fb *f, int k)
+{
+  int *o = malloc((nents + 1) * sizeof *o), n = 0, i, j;
+  for (i = 0; i < nents; i++) if (ents[i].label && !ents[i].link && !ents[i].hide) o[n++] = i;
+  qsort(o, n, sizeof *o, by_show);
+  for (j = -1; j < n; j++) {
+    const Ent *e; double x, y, d, far; V3 p; int pl, w, h; i = j < 0 ? sel : o[j]; if (i < 0 || (j >= 0 && i == sel) || !ents[i].label || ents[i].link) continue;
+    e = &ents[i]; pl = !defs[e->def].npart; p = vadd(e->rel, e->mid); if (!pl) p = vmad(p, e->bz, (defs[e->def].hi[2] - defs[e->def].lo[2]) * e->sc[2] * .5);
+    d = vlen(p); far = e->show > 0 ? e->show : e->r * 120; if (d > far || (pl && d < far * .004)) continue;
+    if (pl) p = vmad(p, view.enu.u, d * .003);
+    if (!spot(f, p, &x, &y) || !seen(f, x, y, d, d * .05 + e->r * 1.2)) continue;
+    if (pl) {
+      int s = d < far * .25 ? k + 1 : k; w = (int)strlen(e->label) * 6 * s; h = 5 * s;
+      if (!room(x - w / 2, y - h - 6 * k, w, h + 6 * k)) continue;
+      rect(f, x - k - 1, y - k - 1, 2 * k + 2, 2 * k + 2, 0x101418, 170); rect(f, x - k, y - k, 2 * k, 2 * k, 0xfff6d8, 256); small(f, x - w / 2, y - h - 5 * k, e->label, s, 0xfff6d8);
+    } else {
+      w = txw(e->label, k); h = 12 * k; if (!room(x - w / 2, y - h - 10 * k, w, h)) continue;
+      line2(f, x, y, x, y - 9 * k, 0xe8f0f4, 200, 1); rect(f, x - w / 2 - 3, y - h - 10 * k - 2, w + 6, h + 3, 0x101418, 150); txt(f, x - w / 2, y - h - 10 * k, e->label, k, i == sel ? 0xffe08a : 0xe8f0f4, 0);
+    }
+  }
+  free(o);
+}
+
+static void draw_roads(Fb *f, int k)
+{
+  double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), R = fmin(cam.dist * 1.2, 1.5e5), dy = R / 111000, dx = dy / fmax(cos(la * RAD), .1); int i, j, m = 0, maxc = cam.dist < 1500 ? 5 : cam.dist < 6000 ? 3 : cam.dist < 25000 ? 2 : cam.dist < 6e4 ? 1 : 0; static struct { int name, cls; double x, y, d; } best[64];
+  if (cam.dist > 3e5 || cam.dist < 12 || !VAR(V_ROADS)) return;
+  for (i = 0; i < nlines; i++) {
+    const Line *l = &lines[i]; const char *nm = line_names[l->name]; int b;
+    if ((l->cls > maxc && l->cls != 6) || !*nm || strlen(nm) > 26 || l->la1 < la - dy || l->la0 > la + dy || l->lo1 < lo - dx || l->lo0 > lo + dx) continue;
+    for (b = 0; b < m && best[b].name != l->name; b++) ;
+    if (b == 64) continue;
+    if (b == m) { best[m].name = l->name; best[m].cls = l->cls; best[m++].d = 1e30; }
+    for (j = 0; j < l->n; j += 1 + l->n / 400) {
+      double x, y, d; const double *p = l->pt + 2 * j; if (fabs(p[0] - la) > dy || fabs(p[1] - lo) > dx || !spot(f, on_ground(p[0], p[1], 0), &x, &y) || x < 40 || y < 60 || x > f->w - 40 || y > f->h - 60) continue;
+      d = hypot(x - f->w / 2., y - f->h / 2.) ; if (d < f->h * .12) d += f->h * .3; if (d < best[b].d) { best[b].d = d; best[b].x = x; best[b].y = y; }
+    }
+  }
+  for (i = 0; i <= 6; i++) for (j = 0; j < m; j++) if (best[j].cls == i && best[j].d < 1e29) {
+    const char *s = line_names[best[j].name]; int w = txw(s, 1), x = best[j].x - w / 2, y = best[j].y - 6, inter = s[0] == 'I' && s[1] == '-'; (void)k;
+    if (!room(x - 3, y - 2, w + 6, 16)) continue;
+    if (i == 6) txt(f, x, y, s, 1, 0xa9d4ee, 1);
+    else if (i < 3) { rect(f, x - 4, y - 2, w + 8, 16, inter ? 0x1f3f8a : 0xf6f3e8, 235); if (inter) rect(f, x - 4, y - 2, w + 8, 3, 0xb8252c, 256); txt(f, x, y + inter, s, 1, inter ? 0xffffff : 0x22262a, 0); }
+    else txt(f, x, y, s, 1, 0xf2efe4, 1);
+  }
+}
+
+static void draw_sel(Fb *f)
+{
+  const Ent *e = &ents[sel]; const Def *d = &defs[e->def]; int i, k; double x[8], y[8]; int ok[8];
+  if (!d->npart) return;
+  for (i = 0; i < 8; i++) { V3 p = e->rel; p = vmad(p, e->bx, (i & 1 ? d->hi[0] : d->lo[0]) * e->sc[0]); p = vmad(p, e->by, (i & 2 ? d->hi[1] : d->lo[1]) * e->sc[1]); p = vmad(p, e->bz, (i & 4 ? d->hi[2] : d->lo[2]) * e->sc[2]); ok[i] = spot(f, p, &x[i], &y[i]); }
+  for (i = 0; i < 8; i++) for (k = 1; k < 8; k <<= 1) if (!(i & k) && ok[i] && ok[i | k]) line2(f, x[i], y[i], x[i | k], y[i | k], 0xffe08a, 150, 1);
+}
+
+void hud_draw(uint32_t *px, int w, int h, int samples)
+{
+  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96]; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
+  int s1 = k > 1 ? k - 1 : 1; double sc, want, len, best = 0; L *= s1; nused = 0;
+  room(0, 0, w, 3 * L + 12); room(0, h - 4 * L, w * .5, 4 * L);
+  draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
+  if (sel >= 0) draw_sel(&f);
+
+  snprintf(a, sizeof a, "%.*f %c  %.*f %c", cam.dist < 50 ? 8 : 5, fabs(la), la < 0 ? 'S' : 'N', cam.dist < 50 ? 8 : 5, fabs(lo), lo < 0 ? 'W' : 'E'); txt(&f, 10, 8, a, s1, 0xf4f7f8, 1);
+  len_text(ground(la, lo, .01), b, sizeof b); snprintf(a, sizeof a, "ground %s", b); txt(&f, 10, 8 + L, a, s1, 0xf4f7f8, 1);
+  len_text(view.eyealt - view.ground, b, sizeof b); snprintf(a, sizeof a, "eye    %s up", b); txt(&f, 10, 8 + 2 * L, a, s1, 0xf4f7f8, 1);
+  { static const char *const P[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }; int z = eastern(world_time); time_t t = (time_t)world_time - z * 3600; struct tm tm; gmtime_r(&t, &tm);
+    if (sun_fixed) snprintf(a, sizeof a, "sun set by hand"); else strftime(a, sizeof a, z == 4 ? "%Y-%m-%d %H:%M EDT" : "%Y-%m-%d %H:%M EST", &tm);
+    txt(&f, w - 10 - txw(a, s1), 8, a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, w - 10 - txw(a, s1), 8 + L, a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, w - 10 - txw(a, s1), 8 + 2 * L, a, s1, 0xf4f7f8, 1); }
+
+  /* the scale: a round length at the middle of the view, in metres and in feet */
+  sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
+  for (i = 0; i < 2; i++) {
+    int y = h - 16 - (1 - i) * (L + 6); 
+    if (!i) { double e = pow(10, floor(log10(want))), m = want / e; len = e * (m >= 5 ? 5 : m >= 2 ? 2 : 1); len_short(len, c, sizeof c, 0); { char *z = strchr(c, '.'); if (z) { char *q = z; while (*q && *q != ' ') q++; { char *t = q; while (t > z && (t[-1] == '0' || t[-1] == '.')) { t--; if (*t == '.') break; } memmove(t, q, strlen(q) + 1); } } } best = len; }
+    else {
+      double in = want / .0254, u, e, m;
+      if (in >= 63360) { u = 63360; } else if (in >= 12) u = 12; else u = 1;
+      if (in < 1) { e = pow(2, floor(log2(in))); len = e * .0254; if (e >= 1. / 64) snprintf(c, sizeof c, "1/%.0f in", 1 / e); else snprintf(c, sizeof c, "1/%.0f in", 1 / e); }
+      else if (u == 1) { e = in >= 6 ? 6 : in >= 3 ? 3 : 1; len = e * .0254; snprintf(c, sizeof c, "%.0f in", e); }
+      else { m = in / u; e = pow(10, floor(log10(m))); m /= e; len = e * (m >= 5 ? 5 : m >= 2 ? 2 : 1); snprintf(c, sizeof c, "%.0f %s", len, u == 12 ? "ft" : "mi"); len *= u * .0254; }
+    }
+    { int n = len / sc; rect(&f, 11, y + 2, n, 2 * s1, 0x101418, 150); rect(&f, 10, y, n, 2 * s1, 0xf4f7f8, 256); rect(&f, 10, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); rect(&f, 9 + n, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); txt(&f, 20 + n, y - 8 * s1, c, s1, 0xf4f7f8, 1); }
+  }
+  (void)best;
+  if (sel >= 0) { const Ent *e = &ents[sel]; snprintf(a, sizeof a, "%s  %s", e->name, *defs[e->def].about ? defs[e->def].about : defs[e->def].name); txt(&f, w - 10 - txw(a, s1), h - 12 - L, a, s1, 0xffe08a, 1); }
+  else if (!con_open && nline) txt(&f, w - 10 - txw(text_[(nline - 1) % NLINE], 1), h - 18, text_[(nline - 1) % NLINE], 1, 0xc8d2d6, 1);
+}
+
+void con_draw(uint32_t *px, int w, int h)
+{
+  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, H = h * 11 / 20, lh = 13 * k, y, i, cols = (w - 16) / (8 * k), off = 0; char s[NCOL * 2 + 4];
+  rect(&f, 0, 0, w, H, 0x0c1a16, 214); rect(&f, 0, H, w, 2, 0xb9770a, 256); txt(&f, w - 8 - txw("pathwire", 1), H - 14, "pathwire", 1, 0x6f8f84, 0);
+  y = H - 8 - lh; if (cur > cols - 4) off = cur - cols + 4; snprintf(s, sizeof s, "]%s", in + off); txt(&f, 8, y, s, k, 0xfff6d8, 0); rect(&f, 8 + (cur - off + 1) * 8 * k, y + 10 * k, 8 * k, 2 * k, 0xecca4e, 256);
+  if (page) txt(&f, 8, y -= lh, "  ^  ^  ^", k, 0xb9770a, 0);
+  for (i = nline - 1 - page; i >= 0 && i > nline - NLINE && (y -= lh) > -lh; i--) { char l[NCOL]; snprintf(l, sizeof l, "%.*s", cols, text_[i % NLINE]); txt(&f, 8, y, l, k, *l == ']' ? 0xecca4e : 0xc9dcd3, 0); }
+}

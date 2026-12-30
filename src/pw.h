@@ -1,0 +1,187 @@
+/* pw.h - everything pathwire is made of, as C structs.
+ *
+ * Two kinds of number:
+ *   exact   GMP. Lengths are mpq_t rationals of a metre, so 1/8 in is 127/40000 m
+ *           and nothing else; places are mpf_t with PREC bits, in degrees and in
+ *           earth-centred metres.
+ *   double  anything already relative to the eye or to its own object. It is
+ *           reached by subtracting exact places, so it is good wherever you look.
+ *
+ * Axes: earth-centred earth-fixed (x to 0N 0E, z to the north pole). On the
+ * ground east, north, up. Inside an object x is its length, y its width, z up,
+ * origin at the middle of its footprint.
+ */
+#ifndef PW_H
+#define PW_H
+#include <gmp.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define PREC 256
+#define PI 3.14159265358979323846
+#define RAD (PI / 180)
+
+typedef struct { double x, y, z; } V3;
+static inline V3 v3(double x, double y, double z) { V3 v = { x, y, z }; return v; }
+static inline V3 vadd(V3 a, V3 b) { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
+static inline V3 vsub(V3 a, V3 b) { return v3(a.x - b.x, a.y - b.y, a.z - b.z); }
+static inline V3 vmul(V3 a, double k) { return v3(a.x * k, a.y * k, a.z * k); }
+static inline V3 vmad(V3 a, V3 b, double k) { return v3(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k); }
+static inline double vdot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline V3 vcross(V3 a, V3 b) { return v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+double vlen(V3 a);
+V3 vnorm(V3 a);
+static inline double clampd(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
+
+/* ---- units.c: exact lengths ---- */
+/* "12in" "1/8in" "3-5/8in" "5ft8in" "5'8\"" "1.5km" "2" (metres). 1 = ok, and *end is after it */
+int  len_parse(const char *s, const char **end, mpq_t out);
+double len_d(const char *s, double otherwise);          /* the same, rounded to a double */
+void len_text(double m, char *out, size_t n);           /* both ways: "2.74 m  9 ft 0 in" */
+void len_short(double m, char *out, size_t n, int feet);
+
+/* ---- geo.c: the earth ---- */
+#define WGS_A 6378137.0                /* equatorial radius, m */
+#define WGS_F (1 / 298.257223563)      /* flattening */
+#define WGS_B (WGS_A * (1 - WGS_F))    /* polar radius */
+#define WGS_E2 (WGS_F * (2 - WGS_F))
+
+typedef struct { mpf_t lat, lon, alt; } Geo;     /* degrees north, degrees east, metres above sea level */
+typedef struct { mpf_t x, y, z; } Fix;           /* earth-centred earth-fixed metres */
+typedef struct { V3 e, n, u; } Enu;              /* east, north, up at a place */
+
+void geo_start(void);
+void geo_init(Geo *g);  void geo_free(Geo *g);  void geo_set(Geo *d, const Geo *s);
+void geo_setd(Geo *g, double lat, double lon, double alt);
+void fix_init(Fix *f);  void fix_free(Fix *f);
+void fix_of_geo(Fix *f, const Geo *g);           /* exact to about PREC bits */
+void fix_madd(Fix *f, const Fix *a, V3 d);       /* f = a + d */
+V3   fix_sub(const Fix *a, const Fix *b);        /* a - b, subtracted exactly, then rounded */
+V3   fix_d(const Fix *a);
+V3   ecef(double lat, double lon, double alt);
+void geodetic(V3 p, double *lat, double *lon, double *alt);
+Enu  enu_at(double lat, double lon);
+double geo_dist(double la1, double lo1, double la2, double lo2, double *bearing);  /* along the ellipsoid */
+double m_per_lat(double lat);                    /* metres in one degree */
+double m_per_lon(double lat);
+double meridian_len(void);                       /* all the way round through the poles */
+V3   sun_dir(double unixtime);                   /* unit, earth-fixed */
+
+/* ---- data.c: what the ground is like ---- */
+enum { C_NONE, C_TREE, C_SHRUB, C_GRASS, C_CROP, C_BUILT, C_BARE, C_SNOW, C_WATER, C_WET, C_MANGROVE, C_MOSS, NCOVER };
+typedef struct {
+  char name[32];
+  int kind, w, h, nmip;                 /* kind 'h' height, 'w' water, 'c' cover */
+  double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
+  void *mip[16]; int mw[16], mh[16];
+} Layer;
+typedef struct { int cls, name, n; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs */
+typedef struct {                         /* a building: a footprint and a height */
+  const char *name;
+  int nring, n, ntri; int *ring; float *pt; unsigned short *tri;   /* east north pairs about the middle */
+  double lat, lon, h, r; float base; V3 at; Enu f; int hide;
+} Block;
+typedef struct { V3 lo, hi; int kid, n; } Node;  /* n > 0: leaf of n blocks from kid */
+
+extern Layer layers[64]; extern int nlayers;
+extern Line *lines; extern int nlines; extern const char **line_names;
+extern Block *blocks; extern int nblocks; extern Node *nodes; extern int *block_order;
+int    data_load(const char *dir);
+double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
+double water_at(double lat, double lon, double res);   /* 0..1 */
+int    cover_at(double lat, double lon, double res);
+float  noise2(double x, double y);                     /* 0..1, smooth, one bump a unit; in render.c */
+void   blocks_settle(void);                            /* put each building on the ground */
+void   block_triangulate(Block *b);
+
+/* ---- ent.c: what is on it ---- */
+enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD };
+enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
+extern const char *const MAT_NAME[NMAT];
+typedef struct {
+  int kind, mat, rule;                   /* rule: 1 inches in 1/16, 2 millimetres, 3 yards painted across a field */
+  uint32_t color, ink;
+  mpq_t qp[3], qs[3], qt[2];             /* exact: place of the middle of the base, size, size of the top */
+  double p[3], s[3], t[2];               /* the same, rounded */
+  double yaw, pitch, roll;
+  int n, ntri; double *poly; unsigned short *tri;   /* prism outline, x y pairs, counter-clockwise */
+  char axis; char *text;                 /* cylinder axis x y z; board text, @ = the entity's own */
+  V3 bx, by, bz; double rad;             /* turned axes, bounding radius about the middle */
+} Part;
+typedef struct {
+  char name[32], *about; Part *part; int npart, level; char *text;   /* level: stands upright whatever the slope */
+  char *src; int std;                    /* the lines it was made from; std: from world/standard.cfg */
+  uint32_t main;                         /* the colour most of it is: what color= changes */
+  double lo[3], hi[3], r;
+} Def;
+typedef struct { char *k, *v; } KV;
+typedef struct {
+  char name[48]; int def, nkv; KV *kv;   /* every fact about it lives in kv; the rest is worked out from it */
+  Geo geo; Fix fix; int agl;             /* agl: alt is above the ground, not the sea */
+  double yaw, pitch, roll, sc[3], show, clear, gz; uint32_t color; int hascolor, hide;
+  const char *label, *text;
+  char *a, *b; int link;                 /* a link joins two others */
+  V3 bx, by, bz, mid; double r;          /* earth-fixed axes; middle from fix; radius */
+  V3 rel;                                /* fix - eye, this frame */
+} Ent;
+extern Def *defs; extern int ndefs;
+extern Ent *ents; extern int nents, sel;
+extern int ents_version;
+int  def_find(const char *n);  int ent_find(const char *n);
+const char *ent_get(const Ent *e, const char *k);
+void ent_put(Ent *e, const char *k, const char *v);
+void ent_work_out(Ent *e);  void ents_work_out(void);
+int  ent_new(const char *def, const char *name);
+void ent_del(int i);  void ents_clear(void);
+Part *part_parse(int argc, char **argv, char *err, size_t nerr);
+Def *def_begin(const char *name, const char *about);
+void def_add(Def *d, Part *p);  void def_end(Def *d);
+void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, const char **text);
+
+/* ---- render.c ---- */
+typedef struct {
+  Geo at; double up, dist, az, tilt, fov;    /* what is looked at, how far above the ground it is, and from where */
+  int walk;                                  /* standing at `at`, looking az, tilt */
+} Cam;
+extern Cam cam;
+typedef struct {                             /* one frame's view, worked out from cam */
+  Fix eye, focus; V3 r, u, f, eyed; double fx, fy, cx, cy, eyealt, eyelat, eyelon, ground, near;
+  int w, h; V3 sun; double sunaz, sunel; Enu enu;
+} View;
+extern View view;
+typedef struct { int kind, i; double lat, lon, alt, dist; V3 rel; } Pick;   /* kind 0 sky 1 ground 2 entity 3 block */
+void render_start(int threads);
+void view_set(int w, int h);
+int  render(uint32_t *out, int w, int h, int stride, int reset);  /* returns samples so far */
+int  pick(double x, double y, int w, int h, Pick *p);   /* window pixels, last frame */
+int  project(V3 rel, double *x, double *y);             /* eye-relative to view pixels; 0 = behind */
+void ground_changed(void);
+extern double render_ms; extern int render_tris, render_patches;
+
+/* ---- cmd.c: everything that can be done, as commands ---- */
+typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
+int eastern(double utc);
+extern Var vars[];
+#define VAR(i) (vars[i].v)
+extern double world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
+extern int quit, dirty;
+extern double mouse_x, mouse_y; extern int win_w, win_h;
+void cmd_start(void);
+void cmd(const char *line);             /* run one line, as if typed */
+void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int  cmd_file(const char *path);
+void cmd_key(const char *key, int down);
+void cmd_frame(double dt);
+int  cmd_complete(const char *s, char *out, size_t n);
+void world_text(char **out, size_t *n);
+extern int con_open;
+void con_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */
+void con_page(int d);
+void con_draw(uint32_t *fb, int w, int h);
+void hud_draw(uint32_t *fb, int w, int h, int samples);
+
+/* ---- png.c ---- */
+int png_write(const char *path, const uint32_t *px, int w, int h);
+#endif

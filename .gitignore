@@ -1,0 +1,7 @@
+obj/
+pathwire
+cache/
+world/mine.cfg
+pathwire-*.png
+*.pyc
+__pycache__/
