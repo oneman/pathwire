@@ -107,6 +107,8 @@ static int room(int x, int y, int w, int h)
 }
 
 static V3 on_ground(double la, double lo, double up) { return vsub(ecef(la, lo, ground(la, lo, cam.dist * .002) + up), view.eyed); }
+/* the same for a road: up on its bridge, where that is drawn */
+static V3 on_road(double la, double lo) { V3 p = on_ground(la, lo, 0), n; double h; return vlen(p) < UP * view.fy && deck_top(la, lo, &h, &n) ? vsub(ecef(la, lo, h), view.eyed) : p; }
 
 static int end_of(const char *s, V3 *rel, double *la, double *lo)
 {
@@ -166,7 +168,7 @@ static void draw_roads(Fb *f, int k)
   static struct { int name, cls; double la, lo, x, y; } at[64]; static int n, turn; static double la_, lo_, dist_, az_;
   double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon), h = cam.walk ? cam.up * 4 : cam.dist, R = fmin(h * 1.2, 1.5e5), dy = R / 111000, dx = dy / fmax(cos(la * RAD), .1); int i, j, m, maxc = h < 1500 ? 5 : h < 6000 ? 3 : h < 25000 ? 2 : h < 6e4 ? 1 : 0, moved; struct { int name, cls; double la, lo, d; } best[64];
   if (h > 3e5 || h < 12 || !VAR(V_ROADS)) { n = 0; return; }
-  for (i = j = 0; i < n; i++) if (at[i].cls <= maxc && spot(f, on_ground(at[i].la, at[i].lo, 0), &at[i].x, &at[i].y) && at[i].x > 20 && at[i].y > 40 && at[i].x < f->w - 20 && at[i].y < f->h - 40) at[j++] = at[i];
+  for (i = j = 0; i < n; i++) if (at[i].cls <= maxc && spot(f, on_road(at[i].la, at[i].lo), &at[i].x, &at[i].y) && at[i].x > 20 && at[i].y > 40 && at[i].x < f->w - 20 && at[i].y < f->h - 40) at[j++] = at[i];
   n = j; moved = la != la_ || lo != lo_ || cam.dist != dist_ || cam.az != az_; la_ = la; lo_ = lo; dist_ = cam.dist; az_ = cam.az;
   if (moved ? turn++ % 12 == 0 : turn) {                                     /* and once more when it comes to rest */
     if (!moved) turn = 0;
@@ -183,7 +185,7 @@ static void draw_roads(Fb *f, int k)
         d = hypot(x - f->w / 2., y - f->h / 2.); if (d < f->h * .12) d += f->h * .3; if (d < best[b].d) { best[b].d = d; best[b].la = p[0]; best[b].lo = p[1]; }
       }
     }
-    for (i = 0; i <= 5; i++) for (j = 0; j < m && n < 64; j++) if (best[j].cls == i && best[j].d < 1e29) { at[n].name = best[j].name; at[n].cls = i; at[n].la = best[j].la; at[n].lo = best[j].lo; if (spot(f, on_ground(at[n].la, at[n].lo, 0), &at[n].x, &at[n].y)) n++; }
+    for (i = 0; i <= 5; i++) for (j = 0; j < m && n < 64; j++) if (best[j].cls == i && best[j].d < 1e29) { at[n].name = best[j].name; at[n].cls = i; at[n].la = best[j].la; at[n].lo = best[j].lo; if (spot(f, on_road(at[n].la, at[n].lo), &at[n].x, &at[n].y)) n++; }
   }
   for (i = 0; i <= 5; i++) for (j = 0; j < n; j++) if (at[j].cls == i) {
     const char *s = line_names[at[j].name]; int w = txw(s, 1), x = at[j].x - w / 2, y = at[j].y - 6, inter = s[0] == 'I' && s[1] == '-'; (void)k;
