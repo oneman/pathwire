@@ -34,24 +34,34 @@ int def_find(const char *n) { int i; for (i = 0; i < ndefs; i++) if (!strcasecmp
 int ent_find(const char *n) { int i; for (i = 0; i < nents; i++) if (!strcasecmp(ents[i].name, n)) return i; return -1; }
 
 /* ---- definitions ---- */
+static int runs(const Part *p) { return p->kind == P_CYL || p->kind == P_PRISM || p->kind == P_LOFT; }
 static void spin(Part *p)                 /* turned axes: roll about x, pitch about y, then yaw about z */
 {
   double cy = cos(p->yaw * RAD), sy = sin(p->yaw * RAD), cp = cos(p->pitch * RAD), sp = sin(p->pitch * RAD), cr = cos(p->roll * RAD), sr = sin(p->roll * RAD);
   p->bx = v3(cy * cp, sy * cp, -sp);
   p->by = v3(cy * sp * sr - sy * cr, sy * sp * sr + cy * cr, cp * sr);
   p->bz = v3(cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr);
-  if (p->kind == P_CYL && p->axis == 'x') { V3 t = p->bx; p->bx = p->by; p->by = p->bz; p->bz = t; }
-  if (p->kind == P_CYL && p->axis == 'y') { V3 t = p->by; p->by = p->bx; p->bx = p->bz; p->bz = t; }
+  if (runs(p) && p->axis == 'x') { V3 t = p->bx; p->bx = p->by; p->by = p->bz; p->bz = t; }
+  if (runs(p) && p->axis == 'y') { V3 t = p->by; p->by = p->bx; p->bx = p->bz; p->bz = t; }
+}
+
+static double outline_area(const double *r, int n) { double a = 0; int i; for (i = 0; i < n; i++) { int j = (i + 1) % n; a += r[2*i] * r[2*j+1] - r[2*j] * r[2*i+1]; } return a / 2; }
+static void outline_fill(const double *r, int n, unsigned short **tri, int *ntri)   /* into triangles; one that has shrunk to a line or a point has none */
+{
+  Block b; int ring[2] = { 0, n }, i; if (!(outline_area(r, n) > 1e-12)) return;
+  memset(&b, 0, sizeof b); b.nring = 1; b.n = n; b.ring = ring; b.pt = malloc(2 * n * sizeof *b.pt);
+  for (i = 0; i < 2 * n; i++) b.pt[i] = r[i];
+  block_triangulate(&b); *tri = b.tri; *ntri = b.ntri; free(b.pt);
 }
 
 Part *part_parse(int argc, char **argv, char *err, size_t nerr)
 {
-  static const struct { const char *n; int kind, min, max; } K[] = { { "box", P_BOX, 6, 6 }, { "taper", P_TAPER, 8, 8 }, { "cyl", P_CYL, 5, 6 }, { "ball", P_BALL, 4, 6 }, { "prism", P_PRISM, 8, 400 }, { "board", P_BOARD, 6, 6 } };
+  static const struct { const char *n; int kind, min, max; } K[] = { { "box", P_BOX, 6, 6 }, { "taper", P_TAPER, 8, 8 }, { "cyl", P_CYL, 5, 6 }, { "ball", P_BALL, 4, 6 }, { "prism", P_PRISM, 8, 400 }, { "board", P_BOARD, 6, 6 }, { "loft", P_LOFT, 14, 400 } };
   Part *p = calloc(1, sizeof *p); mpq_t *q = NULL; int i, k, nq = 0, colored = 0; const char *e;
   for (i = 0; i < 3; i++) { mpq_init(p->qp[i]); mpq_init(p->qs[i]); }
   mpq_init(p->qt[0]); mpq_init(p->qt[1]);
-  for (k = 0; k < 6 && strcmp(argv[0], K[k].n); k++) ;
-  if (k == 6) { snprintf(err, nerr, "no such shape: %s", argv[0]); goto bad; }
+  for (k = 0; k < 7 && strcmp(argv[0], K[k].n); k++) ;
+  if (k == 7) { snprintf(err, nerr, "no such shape: %s", argv[0]); goto bad; }
   p->kind = K[k].kind; p->ink = 0x1c1c1e; p->axis = p->kind == P_BOARD ? 'y' : 'z';
   q = calloc(argc, sizeof *q); for (i = 0; i < argc; i++) mpq_init(q[i]);
   for (i = 1; i < argc; i++) {
@@ -75,17 +85,16 @@ Part *part_parse(int argc, char **argv, char *err, size_t nerr)
     else { snprintf(err, nerr, "not a length, a material or a color: %s", a); goto bad; }
   }
   if (nq < K[k].min || nq > K[k].max || (p->kind == P_PRISM && nq & 1)) { snprintf(err, nerr, "%s takes %d numbers, not %d", K[k].n, K[k].min, nq); goto bad; }
+  if (p->kind == P_LOFT && (nq - 2) % 4) { snprintf(err, nerr, "a loft needs as many corners at the top as at the bottom"); goto bad; }
   if (!colored) p->color = MAT_COLOR[p->mat];
 #define QP(d, s) (mpq_set(p->qp[d], q[s]))
 #define QS(d, s) (mpq_set(p->qs[d], q[s]))
-  if (p->kind == P_PRISM) {
-    QP(2, 0); QS(2, 1); p->n = (nq - 2) / 2; p->poly = malloc(2 * p->n * sizeof *p->poly);
-    for (i = 0; i < 2 * p->n; i++) p->poly[i] = mpq_get_d(q[i + 2]);
-    { double a = 0; for (i = 0; i < p->n; i++) { int j = (i + 1) % p->n; a += p->poly[2*i] * p->poly[2*j+1] - p->poly[2*j] * p->poly[2*i+1]; }
-      if (a < 0) for (i = 0; i < p->n / 2; i++) { int j = p->n - 1 - i; double x = p->poly[2*i], y = p->poly[2*i+1]; p->poly[2*i] = p->poly[2*j]; p->poly[2*i+1] = p->poly[2*j+1]; p->poly[2*j] = x; p->poly[2*j+1] = y; } }
-    { Block b; int ring[2] = { 0, p->n }; memset(&b, 0, sizeof b); b.nring = 1; b.n = p->n; b.ring = ring; b.pt = malloc(2 * p->n * sizeof *b.pt);
-      for (i = 0; i < 2 * p->n; i++) b.pt[i] = p->poly[i];
-      block_triangulate(&b); p->tri = b.tri; p->ntri = b.ntri; free(b.pt); }
+  if (p->kind == P_PRISM || p->kind == P_LOFT) {
+    int m = p->kind == P_LOFT ? 2 : 1, n = p->n = (nq - 2) / 2 / m, along = p->axis == 'x' ? 0 : p->axis == 'y' ? 1 : 2; double *r = malloc(2 * n * m * sizeof *r);
+    QP(along, 0); QS(2, 1); p->poly = r; if (m > 1) p->top = r + 2 * n;
+    for (i = 0; i < 2 * n * m; i++) r[along == 1 ? i ^ 1 : i] = mpq_get_d(q[i + 2]);                       /* along y the pairs are x z, which is left-handed */
+    if (outline_area(r, n) + (m > 1 ? outline_area(p->top, n) : 0) < 0) for (k = 0; k < m; k++) for (i = 0; i < n / 2; i++) { double *u = r + 2 * (k * n + i), *v = r + 2 * (k * n + n - 1 - i), x = u[0], y = u[1]; u[0] = v[0]; u[1] = v[1]; v[0] = x; v[1] = y; }
+    outline_fill(p->poly, n, &p->tri, &p->ntri); if (m > 1) outline_fill(p->top, n, &p->ttri, &p->ntop);
   } else {
     QP(0, 0); QP(1, 1); QP(2, 2);
     if (p->kind == P_CYL) { QS(0, 3); QS(1, 3); QS(2, 4); mpq_set(p->qt[0], q[nq > 5 ? 5 : 3]); }
@@ -124,7 +133,7 @@ static void part_box(const Part *p, const Ent *e, V3 *lo, V3 *hi)
   if (p->kind == P_CYL) ax = ay = fmax(p->s[0], p->t[0]);
   if (p->kind == P_BALL) { ax = p->s[0]; ay = p->s[1]; z0 = -p->s[2]; }
   x0 = -ax; x1 = ax; y0 = -ay; y1 = ay;
-  if (p->kind == P_PRISM) { x0 = y0 = 1e30; x1 = y1 = -1e30; for (i = 0; i < p->n; i++) { x0 = fmin(x0, p->poly[2*i]); x1 = fmax(x1, p->poly[2*i]); y0 = fmin(y0, p->poly[2*i+1]); y1 = fmax(y1, p->poly[2*i+1]); } }
+  if (p->kind == P_PRISM || p->kind == P_LOFT) { x0 = y0 = 1e30; x1 = y1 = -1e30; for (i = 0; i < (p->top ? 2 : 1) * p->n; i++) { x0 = fmin(x0, p->poly[2*i]); x1 = fmax(x1, p->poly[2*i]); y0 = fmin(y0, p->poly[2*i+1]); y1 = fmax(y1, p->poly[2*i+1]); } }
   *lo = v3(1e30, 1e30, 1e30); *hi = v3(-1e30, -1e30, -1e30);
   for (i = 0; i < 8; i++) {
     double x = i & 1 ? x1 : x0, y = i & 2 ? y1 : y0, z = i & 4 ? z1 : z0; V3 c = v3(p->p[0], p->p[1], p->p[2]);
@@ -152,7 +161,9 @@ Def *def_begin(const char *name, const char *about)
 void def_add(Def *d, Part *p) { d->part = realloc(d->part, (d->npart + 1) * sizeof *d->part); d->part[d->npart++] = *p; free(p); }
 void def_end(Def *d)
 {
-  int i, j, n, best = 0;
+  int i, j, n, best = 0; V3 a, b;
+  for (i = 0; i < d->npart; i++) { Part *p = &d->part[i]; part_box(p, NULL, &a, &b); p->mid = vmul(vadd(a, b), .5); p->rad = vlen(vsub(b, a)) / 2; n = p->kind == P_BOARD && !(p->s[0] > 0);
+    if (n) { p->rad = 1e15; p->lo = v3(-1e15, -1e15, -1e15); p->hi = v3(1e15, 1e15, 1e15); } else { V3 m = v3(1e-6, 1e-6, 1e-6); p->lo = vsub(a, m); p->hi = vadd(b, m); } }     /* a board that fits its text may be any width */
   for (i = 0; i < d->npart; i++) { for (n = j = 0; j < d->npart; j++) n += d->part[j].color == d->part[i].color; if (d->part[i].mat != M_RUBBER && d->part[i].mat != M_GLASS && n > best) { best = n; d->main = d->part[i].color; } }
   def_box(d, NULL, d->lo, d->hi); d->r = sqrt(pow(d->hi[0] - d->lo[0], 2) + pow(d->hi[1] - d->lo[1], 2) + pow(d->hi[2] - d->lo[2], 2)) / 2; ents_version++;
 }

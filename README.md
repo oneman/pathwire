@@ -9,6 +9,9 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | | |
 |---|---|
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
+| ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
+| ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
+| ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Standard objects](doc/yard.jpg) | ![A steel ruler](doc/ruler.jpg) |
 | ![Everest, from the south](doc/everest.jpg) | ![K2](doc/k2.jpg) |
 
@@ -66,7 +69,7 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
       box 0 0 0  2ft 2ft 2in concrete
     }
 
-[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things.
+[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`.
 
 ## What you place stays
 
