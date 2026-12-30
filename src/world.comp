@@ -309,7 +309,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     if (cls == 4 && fp < 8.) s.alb *= 1. + .10 * (vnoise(in_cells(IX, 1. / 1.5), in_cells(IY, 1. / 90.)) - .5);
     s.alb *= max(.3, 1. + k * g); if (cls == 3 || cls == 4) s.alb = mix(s.alb, lin(0xa39c62u) * (1. + .3 * g), clamp(vnoise(IX, IY, 1. / 37.0) * 1.3 - .5, 0., .6));
     if (fp < .12 && cls != 7) {                                     // close up it is not flat: blades, clods, gravel
-      vec2 t = vec2(0); float l = .007; for (int i = 0; i < 5; i++, l *= 2.7) if (l > fp * 2.) t += dnoise(IX, IY, 1. / l) * .34 * smoothstep(.5, .1, l) * smoothstep(2., 5., l / fp);
+      vec2 t = vec2(0); float l = .007; for (int i = 0; i < 5; i++, l *= 2.7) if (l > fp * 2.) t += dnoise(IX, IY, 1. / l) * .24 * smoothstep(.5, .1, l) * smoothstep(2., 5., l / fp);
       s.n = normalize(s.n - (east * t.x + north * t.y));
     }
   }
@@ -502,7 +502,7 @@ void main() {
   else {
     vec2 a = (vec2(p) + .5 + F.jit - F.k.zw) / F.k.xy; vec3 P = normalize(F.f + F.r * a.x - F.u * a.y) * z.x + F.deye; float zz = dot(P, F.pf), far = length(P);
     if (zz > 0.) {
-      vec2 q = F.pk.zw + F.pk.xy * vec2(dot(P, F.pr), -dot(P, F.pu)) / zz - .5; ivec2 b = ivec2(floor(q)); vec2 f = q - vec2(b);
+      vec2 q = F.pk.zw + F.pk.xy * vec2(dot(P, F.pr), -dot(P, F.pu)) / zz - F.jit - .5; ivec2 b = ivec2(floor(q)); vec2 f = q - vec2(b);
       for (int i = 0; i < 4; i++) {
         ivec2 c = b + ivec2(i & 1, i >> 1); if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, F.psize))) continue; vec2 pz = imageLoad(pZ, c).xy;
         if (abs(pz.x - far) > .04 * far + z.x * 3. / F.k.x || dot(imageLoad(pNrm, c).xyz, n) < .8 || (pz.y >= 16.) != (z.y >= 16.)) continue;
@@ -522,7 +522,7 @@ void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
   const float K[2] = float[2](.5, .25); vec4 c = from(p), s = c; vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float w = 1., wv = 1.; vec4 m = imageLoad(mom, p);
   if (z.x < FAR && F.bright == 0.) {
-    float len = max(m.z, 1.), var = max(m.y - m.x * m.x, 0.) + (len < 4. ? .25 * m.x * m.x + .002 : 0.), sl = 3.5 * sqrt(var / len) + (len < 6. ? 4. * m.x : 0.) + 1e-4, sv = 2.2 * sqrt(max(c.a * (1. - c.a), len < 6. ? .15 : .01) / len) + .004, lc = lum(c.rgb), grow = z.x / F.k.x; int st = pc.step_;
+    float len = max(m.z, 1.), var = max(m.y - m.x * m.x, 0.) + (len < 4. ? .25 * m.x * m.x + .002 : 0.), sl = 3.5 * sqrt(var / len) + (len < 6. ? 4. * m.x : 0.) + 1e-4, sv = 1.6 * sqrt(max(c.a * (1. - c.a), len < 6. ? .03 : .004) / len) + .004, lc = lum(c.rgb), grow = z.x / F.k.x; int st = pc.step_;
     vec3 rd; { vec2 a = (vec2(p) + .5 - F.k.zw) / F.k.xy; rd = normalize(F.f + F.r * a.x - F.u * a.y); } float slope = grow / max(abs(dot(rd, n)), .05);
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i != 0 || j != 0) {
       ivec2 q = p + ivec2(i, j) * st; if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, F.size))) continue; vec2 qz = imageLoad(gZ, q).xy; if (qz.x >= FAR) continue; vec4 v = from(q); vec3 qn = imageLoad(gNrm, q).xyz;
@@ -544,7 +544,7 @@ vec3 look(vec2 q) { vec2 a = (q - F.k.zw) / F.k.xy; return normalize(F.f + F.r *
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
   px_ = uvec2(p); dim_ = 5; vec3 d = look(vec2(p) + .5 + F.jit), e = vec3(d.xy, d.z * 1.0033640898), L, T, raw, c; float z = imageLoad(gZ, p).x, le = length(e); bool sky = z >= FAR; e /= le;
-  air(F.eyen, F.eyealt, e, F.sun, sky ? FAR : z * le, sky ? 32 : z > 3e5 || F.eyealt > 3e4 ? 20 : 8, rnd(), true, L, T); if (F.bright > 0. && !sky) { L = vec3(0); T = vec3(1); }
+  air(F.eyen, F.eyealt, e, F.sun, sky ? FAR : z * le, sky ? 32 : z > 3e5 || F.eyealt > 3e4 ? 20 : z > 3e3 ? 12 : 8, rnd(), true, L, T); if (F.bright > 0. && !sky) { L = vec3(0); T = vec3(1); }
   if (sky) { if (dot(d, F.sun) > .99998918) L += T * SUN * 60.; raw = c = L; }
   else {
     vec4 alb = imageLoad(gAlb, p), n = imageLoad(gNrm, p), own = imageLoad(gOwn, p), a = imageLoad(gRaw, p), b = pc.flip == 1 ? imageLoad(tmpA, p) : pc.flip == 2 ? imageLoad(tmpB, p) : imageLoad(hist, p); vec3 P = d * z, up = normalize(F.eyen * (A + F.eyealt) + vec3(P.xy, P.z * 1.0033640898)), S = SUN * sun_through(max(own.a, 0.), dot(up, F.sun)) * n.a;
