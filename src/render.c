@@ -233,9 +233,10 @@ static const float LINE_HW[10] =   { 6.5f, 5.5f, 5.f, 4.2f, 3.6f, 3.2f, 12.f, 0,
 static const float LINE_PX[10] =   { 1.1f, .95f, .75f, .6f, .5f, .45f, .55f, .6f, .45f, .4f };   /* never thinner than this, pixels */
 static const float LINE_FAR[10] =  { 1500, 300, 70, 40, 14, 9, 900, 6000, 500, 20 };              /* gone once a pixel is this many m */
 
+static _Thread_local double road_reach;                                            /* how far off a road still matters, m */
 static void patch_lines(Patch *p)
 {
-  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = p->my / 80, fine = p->my / 400, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
+  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = fmax(p->my / 80, road_reach), fine = p->my / 400, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
   int i, j, c, cap = 0, pass, cnt[CELLS * CELLS + 1], k; if (p->dla > 12) return;
   for (i = 0; i < nlines; i++) {
     const Line *l = &lines[i]; double s = 0, m = mg + 2 * LINE_HW[l->cls], mla = m / ky, mlo = m / kx;
@@ -245,7 +246,7 @@ static void patch_lines(Patch *p)
       const double *a = l->pt + 2 * j, *b = l->pt + 2 * k; double x0 = (a[1] - clon) * kx, y0 = (a[0] - clat) * ky, x1 = (b[1] - clon) * kx, y1 = (b[0] - clat) * ky, len = hypot(x1 - x0, y1 - y0); Seg *g;
       if (fmax(x0, x1) > -p->mx / 2 - m && fmin(x0, x1) < p->mx / 2 + m && fmax(y0, y1) > -p->my / 2 - m && fmin(y0, y1) < p->my / 2 + m && len > 0) {
         if (p->nseg == cap) p->seg = realloc(p->seg, (cap = cap ? 2 * cap : 64) * sizeof *p->seg);
-        g = &p->seg[p->nseg++]; g->x0 = x0; g->y0 = y0; g->x1 = x1; g->y1 = y1; g->len = len; g->cls = l->cls; g->name = l->name; g->s0 = fmod(s, 12.192);
+        g = &p->seg[p->nseg++]; g->x0 = x0; g->y0 = y0; g->x1 = x1; g->y1 = y1; g->len = len; g->cls = l->cls; g->name = l->name; g->s0 = fmod(s, 48.768);
       }
       s += len;
     }
@@ -271,7 +272,7 @@ static void patch_lines(Patch *p)
 int ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, int **cell)
 {
   Patch p; int i, n = CELLS * CELLS + 1; memset(&p, 0, sizeof p); p.lat0 = lat0; p.lon0 = lon0; p.dla = dla; p.dlo = dlo; p.my = m_per_lat(lat0 + dla / 2) * dla; p.mx = m_per_lon(lat0 + dla / 2) * dlo;
-  *seg = NULL; *cell = NULL; patch_lines(&p); if (!p.nseg) return 0;
+  *seg = NULL; *cell = NULL; road_reach = 23; patch_lines(&p); road_reach = 0; if (!p.nseg) return 0;
   *seg = calloc(p.nseg, 12 * sizeof(float)); *cell = malloc((n + p.cellat[n - 1]) * sizeof(int)); memcpy(*cell, p.cellat, n * sizeof(int)); memcpy(*cell + n, p.cell, p.cellat[n - 1] * sizeof(int));
   for (i = 0; i < p.nseg; i++) { const Seg *g = &p.seg[i]; float *f = *seg + 12 * i; f[0] = g->x0; f[1] = g->y0; f[2] = g->x1; f[3] = g->y1; f[4] = g->s0; f[5] = g->len; f[6] = f[7] = LINE_HW[g->cls]; f[8] = g->cls; }
   free(p.seg); free(p.cell); return p.nseg;
