@@ -388,7 +388,8 @@ void object(inout Surf s, Hit h, vec3 d) {
   vec3 c = e.hascolor != 0 && p.main_ != 0 ? e.color : p.color; s.alb = c; s.rough = .5;
   if (p.kind == 5) {
     bool z = p.axis == 122; float hh = z ? p.s.y : p.s.z, w = p.w;
-    if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, f == 3 ? w / 2. - q.x : q.x + w / 2., z ? hh / 2. - q.y : hh - q.z, w, hh, c); else s.alb = c * .7;
+    if (p.mat == 10 && min(w / 2. - abs(q.x), hh / 2. - abs(z ? q.y : q.z - hh / 2.)) < hh * .036) { if (!(z && f == 5)) s.alb = c * .7; }      // no frame round a sheet of paper
+    else if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, f == 3 ? w / 2. - q.x : q.x + w / 2., z ? hh / 2. - q.y : hh - q.z, w, hh, c); else s.alb = c * .7;
     return;
   }
   if (p.rule == 3 && f == 5) {

@@ -356,7 +356,23 @@ static void find_ground(double ms)                                           /* 
 }
 
 /* ------------------------------------------------------------------ objects */
-typedef struct { uint64_t key; int ntri, part0, used; float (*v)[3]; uint32_t *tri; Mem m; VkAccelerationStructureKHR as; uint64_t addr, verts, tris; } Mesh;
+typedef struct { uint64_t key; int ntri, part0, used; float (*v)[3], (*box[3])[2][3]; uint32_t *tri; Mem m; VkAccelerationStructureKHR as; uint64_t addr, verts, tris; } Mesh;
+static void boxes(Mesh *s)                                                   /* round every 8 triangles, every 64 and every 512, for rt_pick */
+{
+  int l, i, j, k; for (l = 0; l < 3; l++) {
+    int of = l ? (s->ntri + (1 << 3 * l) - 1) >> 3 * l : 3 * s->ntri, by = l ? 8 : 24, n = (of + by - 1) / by; float (*b)[2][3] = s->box[l] = malloc(n * sizeof *b + 1);
+    for (i = 0; i < n; i++) {
+      float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }; int end = by * (i + 1) < of ? by * (i + 1) : of;
+      for (j = by * i; j < end; j++) { const float *p = l ? s->box[l - 1][j][0] : s->v[j], *q = l ? s->box[l - 1][j][1] : p; for (k = 0; k < 3; k++) { lo[k] = p[k] < lo[k] ? p[k] : lo[k]; hi[k] = q[k] > hi[k] ? q[k] : hi[k]; } }
+      memcpy(b[i][0], lo, sizeof lo); memcpy(b[i][1], hi, sizeof hi);
+    }
+  }
+}
+static int hit_box(const float b[2][3], const double *o, const double *inv, double most_)
+{
+  double t0 = 0, t1 = most_; int k; for (k = 0; k < 3; k++) { double e = 1e-6 * (fabsf(b[0][k]) + fabsf(b[1][k])) + 1e-9, p = (b[0][k] - e - o[k]) * inv[k], q = (b[1][k] + e - o[k]) * inv[k]; if (p > q) { double t = p; p = q; q = t; } if (p > t0) t0 = p; if (q < t1) t1 = q; }
+  return t0 <= t1;
+}
 static Mesh **mesh; static int nmesh, cmesh; static int *ent_mesh; static int saw = -1, saw_defs = -1; static GPart *gpart; static int ngpart, cgpart; static char *gtext; static int ngtext, cgtext;
 static float (*tv)[3]; static uint32_t *ti; static int tn, tc;
 
@@ -438,7 +454,7 @@ static void find_objects(void)
     }
     g[i].verts = s->verts; g[i].tris = s->tris; for (k = 0; k < 3; k++) g[i].sc[k] = e->sc[k]; lin3(g[i].color, e->color); g[i].hascolor = e->hascolor; g[i].part0 = s->part0; g[i].alt = mpf_get_d(e->geo.alt); g[i].seed = e->yaw;
   }
-  for (k = n = 0; k < nmesh; k++) { if (mesh[k]->used) { for (i = 0; k != n && i < nents; i++) if (ent_mesh[i] == k) ent_mesh[i] = n; mesh[n++] = mesh[k]; } else { later(&mesh[k]->m, &mesh[k]->as); free(mesh[k]->v); free(mesh[k]->tri); free(mesh[k]); } } nmesh = n;
+  for (k = n = 0; k < nmesh; k++) { if (mesh[k]->used) { for (i = 0; k != n && i < nents; i++) if (ent_mesh[i] == k) ent_mesh[i] = n; mesh[n++] = mesh[k]; } else { later(&mesh[k]->m, &mesh[k]->as); free(mesh[k]->v); free(mesh[k]->tri); for (i = 0; i < 3; i++) free(mesh[k]->box[i]); free(mesh[k]); } } nmesh = n;
   put(&m_parts, gpart, ngpart * sizeof *gpart); put(&m_ents, g, nents * sizeof *g); put(&m_text, gtext, ngtext); free(g);
 }
 
@@ -775,7 +791,10 @@ int rt_pick(double x, double y, int w, int h, Pick *p)
   for (i = 0; i < nents; i++) {
     const Ent *e = &ents[i]; const Mesh *s; V3 O, D; if (e->hide || !ent_mesh || (k = ent_mesh[i]) < 0 || !hit_ball(vadd(e->rel, e->mid), e->r, d, best)) continue;
     s = mesh[k]; O = v3(-vdot(e->rel, e->bx) / e->sc[0], -vdot(e->rel, e->by) / e->sc[1], -vdot(e->rel, e->bz) / e->sc[2]); D = v3(vdot(d, e->bx) / e->sc[0], vdot(d, e->by) / e->sc[1], vdot(d, e->bz) / e->sc[2]);
-    for (j = 0; j < s->ntri; j++) { t = hit_tri(O, D, s->v[3 * j], s->v[3 * j + 1], s->v[3 * j + 2]); if (t > view.near && t < best) { best = t; kind = 2; id = i; } }
+    if (!s->box[0]) boxes(mesh[k]);
+    { double o[3] = { O.x, O.y, O.z }, inv[3] = { 1 / D.x, 1 / D.y, 1 / D.z }; int a, b, c;
+      for (a = 0; a << 9 < s->ntri; a++) if (hit_box(s->box[2][a], o, inv, best)) for (b = 8 * a; b < 8 * a + 8 && b << 6 < s->ntri; b++) if (hit_box(s->box[1][b], o, inv, best)) for (c = 8 * b; c < 8 * b + 8 && c << 3 < s->ntri; c++) if (hit_box(s->box[0][c], o, inv, best))
+        for (j = 8 * c; j < 8 * c + 8 && j < s->ntri; j++) { t = hit_tri(O, D, s->v[3 * j], s->v[3 * j + 1], s->v[3 * j + 2]); if (t > view.near && t < best) { best = t; kind = 2; id = i; } } }
   }
   if (!kind) return 0;
   if (kind == 1) best /= 1 + 1.2 / view.fy;

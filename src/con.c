@@ -92,6 +92,12 @@ static void line2(Fb *f, double x0, double y0, double x1, double y1, uint32_t c,
 static int spot(Fb *f, V3 p, double *x, double *y) { if (!project(p, x, y)) return 0; *x *= (double)f->w / view.w; *y *= (double)f->h / view.h; return 1; }
 static int seen(Fb *f, double x, double y, double d, double slack) { Pick p; if (x < 0 || y < 0 || x >= f->w || y >= f->h) return 0; return !pick(x, y, f->w, f->h, &p) || p.dist > d - slack; }
 
+static int behind_earth(V3 p)                                               /* is the round of the earth in the way? Hills are not asked */
+{
+  double r = WGS_A - 20, q = r - (WGS_A - WGS_B), a, b, c; V3 o = v3(view.eyed.x / r, view.eyed.y / r, view.eyed.z / q), d = v3(p.x / r, p.y / r, p.z / q);
+  a = vdot(d, d); b = -vdot(o, d); c = vdot(o, o) - 1; return c > 0 && b > 0 && b < a && b * b > a * c;
+}
+
 static struct { int x0, y0, x1, y1; } used[400]; static int nused;
 static int room(int x, int y, int w, int h)
 {
@@ -120,7 +126,7 @@ static void draw_links(Fb *f, int k)
     m = geo_dist(la, lo, la2, lo2, NULL);
     for (j = 0; j <= n; j++) {
       double u = (double)j / n; int ok; p = m > 3000 ? on_ground(la + (la2 - la) * u, lo + (lo2 - lo) * u, m * .0004) : vadd(vmul(a, 1 - u), vmul(b, u));
-      ok = spot(f, p, &x, &y); if (ok && m > 3000 && vlen(p) > 1e5 && !seen(f, clampd(x, 0, f->w - 1), clampd(y, 0, f->h - 1), vlen(p), vlen(p) * .03)) ok = 0;
+      ok = spot(f, p, &x, &y); if (ok && m > 3000 && behind_earth(p)) ok = 0;
       if (ok && was) line2(f, px, py, x, y, c, 220, k > 1 ? 2 : 1);
       if (ok && j == n / 2) { mid = 1; bx = x; by = y; } if (ok && (j == 0 || j == n)) rect(f, x - 2 * k, y - 2 * k, 4 * k, 4 * k, c, 256);
       was = ok; px = x; py = y;
