@@ -1056,7 +1056,7 @@ int render_slow(uint32_t *out, int w, int h, int stride, int reset, double ms)
 {
   double t = now(); static double spent; int n; if (h > BAND * MAXBAND) return 0;
   if (reset) samples = 0;
-  if (reset || !row_) { scene(w, h, 1e9); row_ = 0; spent = 0; }
+  if (reset || !row_) { scene(w, h, 1e9); row_ = 0; spent = now() - t; t = now(); }   /* the slice is for pixels, or a big window never gets any */
   view_jit(1);
   while (row_ < h && now() - t < ms) { n = h - row_ < nthreads * 4 ? h - row_ : nthreads * 4; parallel(n, slow_row); row_ += n; }
   view_jit(-1); spent += now() - t; if (row_ < h) return 0;
