@@ -3,10 +3,22 @@
  * A thing with on=NAME lies on top of NAME at its own latitude and longitude, or
  * on the ground if NAME is not under it. How high that is is worked out afresh
  * each time, so it holds when the ground is measured better or the table moves.
+ * That is NAME's top, unless up= says how far up NAME it is: a deck under a mast.
  */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "pw.h"
+
+/* where the line o + t d goes through a triangle */
+static int pierces(V3 a, V3 b, V3 c, V3 o, V3 d, double *t)
+{
+  V3 u = vsub(b, a), v = vsub(c, a), w = vsub(o, a), p = vcross(d, v), q = vcross(w, u); double k = vdot(u, p), x, y;
+  if (fabs(k) < 1e-14 * vlen(u) * vlen(v) * vlen(d)) return 0;
+  x = vdot(w, p) / k; y = vdot(d, q) / k; if (x < -1e-9 || y < -1e-9 || x + y > 1 + 1e-9) return 0;
+  *t = vdot(v, q) / k;
+  return 1;
+}
 
 /* where the line o + t d is inside a part, o and d in the part's own axes */
 static int through(const Part *p, const Ent *e, V3 o, V3 d, double *in, double *out)
@@ -19,6 +31,16 @@ static int through(const Part *p, const Ent *e, V3 o, V3 d, double *in, double *
 #define MEETS(t) do { double t_ = (t); t0 = fmin(t0, t_); t1 = fmax(t1, t_); } while (0)
     for (i = 0; i < 2 && fabs(d.z) > 1e-300; i++) { double t = ((i ? h : 0) - o.z) / d.z, X = o.x + d.x * t, Y = o.y + d.y * t; int j, n = 0; for (j = 0; j < p->n; j++) { const double *u = p->poly + 2 * j, *v = p->poly + 2 * ((j + 1) % p->n); if ((u[1] > Y) != (v[1] > Y) && X < (v[0] - u[0]) * (Y - u[1]) / (v[1] - u[1]) + u[0]) n ^= 1; } if (n) MEETS(t); }
     for (i = 0; i < p->n; i++) { const double *u = p->poly + 2 * i, *v = p->poly + 2 * ((i + 1) % p->n); double ex = v[0] - u[0], ey = v[1] - u[1], w = d.x * ey - d.y * ex, t, s; if (fabs(w) < 1e-12 * hypot(ex, ey)) continue; t = ((u[0] - o.x) * ey - (u[1] - o.y) * ex) / w; s = ((u[0] - o.x) * d.y - (u[1] - o.y) * d.x) / w; if (s >= 0 && s <= 1 && o.z + d.z * t >= 0 && o.z + d.z * t <= h) MEETS(t); }
+    *in = t0; *out = t1; return t1 >= t0;
+  }
+  if (p->kind == P_LOFT) {                                                   /* the same triangles it is drawn with */
+    double t; t0 = 1e30; t1 = -1e30;
+    for (i = 0; i < p->n; i++) {
+      const double *u = p->poly + 2 * i, *v = p->poly + 2 * ((i + 1) % p->n), *r = p->top + 2 * i, *s = p->top + 2 * ((i + 1) % p->n); V3 A = v3(u[0], u[1], 0), C = v3(v[0], v[1], 0), G = v3(s[0], s[1], h), E = v3(r[0], r[1], h);
+      if (pierces(A, C, G, o, d, &t)) MEETS(t);
+      if (pierces(A, G, E, o, d, &t)) MEETS(t);
+    }
+    for (i = 0; i < p->ntri + p->ntop; i++) { int up = i >= p->ntri; const unsigned short *k3 = up ? p->ttri + 3 * (i - p->ntri) : p->tri + 3 * i; const double *r = up ? p->top : p->poly; double z = up ? h : 0; if (pierces(v3(r[2*k3[0]], r[2*k3[0]+1], z), v3(r[2*k3[1]], r[2*k3[1]+1], z), v3(r[2*k3[2]], r[2*k3[2]+1], z), o, d, &t)) MEETS(t); }
     *in = t0; *out = t1; return t1 >= t0;
   }
   CUT(o.z - h, d.z); CUT(-o.z, -d.z);
@@ -37,10 +59,13 @@ static int through(const Part *p, const Ent *e, V3 o, V3 d, double *in, double *
   return t1 >= t0;
 }
 
-/* the same for a whole thing; o is from its place, d is unit, both earth-fixed */
-static int ent_through(const Ent *e, V3 o, V3 d, double *in, double *out)
+/* the same for a whole thing: every part it goes through. o is from its place, d is unit, both earth-fixed */
+typedef struct { double in, out; } Span;
+static Span *span; static int cspan;
+static int spans(const Ent *e, V3 o, V3 d)
 {
   const Def *q = &defs[e->def]; V3 m = vsub(o, e->mid), X = vmul(e->bx, e->sc[0]), Y = vmul(e->by, e->sc[1]), Z = vmul(e->bz, e->sc[2]); int k, hit = 0; double a, b;
+  if (q->npart > cspan) span = realloc(span, (cspan = q->npart) * sizeof *span);
   if (e->hide || !q->npart || vlen(vmad(m, d, -vdot(m, d))) > e->r * 1.01 + 1e-6) return 0;
   for (k = 0; k < q->npart; k++) {
     const Part *p = &q->part[k]; V3 c, x, y, z, po, pd;
@@ -48,19 +73,33 @@ static int ent_through(const Ent *e, V3 o, V3 d, double *in, double *out)
 #define INTO(v) v3(vdot(v, x) / vdot(x, x), vdot(v, y) / vdot(y, y), vdot(v, z) / vdot(z, z))
     c = vsub(o, TURN(v3(p->p[0], p->p[1], p->p[2]))); x = TURN(p->bx); y = TURN(p->by); z = TURN(p->bz); po = INTO(c); pd = INTO(d);
     if (!through(p, e, po, pd, &a, &b)) continue;
-    *in = hit ? fmin(*in, a) : a; *out = hit ? fmax(*out, b) : b; hit = 1;
+    span[hit].in = a; span[hit++].out = b;
   }
   return hit;
 }
 
-int ent_top(const Ent *e, double la, double lo, double *h, V3 *n)
+/* the top of one of its parts, not one buried in another: the nearest to want, or the highest that is no higher; h is from o along up */
+enum { NEAREST, NO_HIGHER };
+static int top_at(const Ent *e, V3 o, V3 up, double want, int how, double *h)
 {
-  Enu f = enu_at(la, lo); V3 o = vsub(ecef(la, lo, 0), fix_d(&e->fix)), s; double a, g, k[2] = { 0, 0 }, w = .002; int i;
-  if (!ent_through(e, o, f.u, &a, h)) return 0;
+  int n = spans(e, o, up), i, j, hit = 0; double far, best = 0;
+  for (i = 0; i < n; i++) {
+    double t = span[i].out; if (how == NO_HIGHER && t > want) continue;
+    for (j = 0; j < n && !(span[j].in < t - 1e-6 && span[j].out > t + 1e-6); j++) ;
+    if (j < n) continue;
+    far = isinf(want) ? -t : fabs(t - want); if (!hit || far < best) { best = far; *h = t; hit = 1; }
+  }
+  return hit;
+}
+
+int ent_top(const Ent *e, double la, double lo, double want, double *h, V3 *n)
+{
+  Enu f = enu_at(la, lo); V3 o = vsub(ecef(la, lo, 0), fix_d(&e->fix)), s; double g, k[2] = { 0, 0 }, w = .002; int i;
+  if (!top_at(e, o, f.u, want, NEAREST, h)) return 0;
   for (i = 0; i < 2; i++) {                                                  /* how it slopes: feel 2 mm to one side, or to the other at an edge */
     s = i ? f.n : f.e;
-    if (ent_through(e, vmad(o, s, w), f.u, &a, &g) && fabs(g - *h) < 2 * w) k[i] = (g - *h) / w;
-    else if (ent_through(e, vmad(o, s, -w), f.u, &a, &g) && fabs(g - *h) < 2 * w) k[i] = (*h - g) / w;
+    if (top_at(e, vmad(o, s, w), f.u, *h, NEAREST, &g) && fabs(g - *h) < 2 * w) k[i] = (g - *h) / w;
+    else if (top_at(e, vmad(o, s, -w), f.u, *h, NEAREST, &g) && fabs(g - *h) < 2 * w) k[i] = (*h - g) / w;
   }
   *n = vnorm(vmad(vmad(f.u, f.e, -k[0]), f.n, -k[1]));
   return 1;
@@ -91,10 +130,17 @@ static int rests_on(int i, int j)                                            /* 
   return 0;
 }
 
+/* lie on that, h above the sea at la lo; and say how far up it, if that is not its top */
+static void lie_on(Ent *e, const Ent *q, double la, double lo, double h)
+{
+  double top; V3 n; char b[64]; ent_put(e, "on", q->name); ent_put(e, "up", NULL);
+  if (ent_top(q, la, lo, INFINITY, &top, &n) && top > h + .001) { snprintf(b, sizeof b, "%.6gm", h - mpf_get_d(q->geo.alt)); ent_put(e, "up", b); }
+}
+
 /* what is under a pixel with ents[but], and all that lies on it, lifted away */
 static int under(double x, double y, int but, Pick *p)
 {
-  V3 ray = vnorm(vmad(vmad(view.f, view.r, (x * view.w / win_w - view.cx) / view.fx), view.u, -(y * view.h / win_h - view.cy) / view.fy)), n; double best = 1e30, t = 0, g, a, b, la = 0, lo = 0, h; int i, k;
+  V3 ray = vnorm(vmad(vmad(view.f, view.r, (x * view.w / win_w - view.cx) / view.fx), view.u, -(y * view.h / win_h - view.cy) / view.fy)), n; double best = 1e30, t = 0, g, a, la = 0, lo = 0, h; int i, j, k;
   memset(p, 0, sizeof *p);
   { const Ent *e = &ents[but]; V3 q = vadd(fix_sub(&e->fix, &view.eye), e->mid); n = enu_at(mpf_get_d(e->geo.lat), mpf_get_d(e->geo.lon)).u; g = vdot(ray, n); if (g < -.01) t = vdot(q, n) / g; else t = vlen(q); }
   for (k = 0; k < 40; k++) {                                                 /* the ground: walk along the ray until it is as high as that */
@@ -102,7 +148,7 @@ static int under(double x, double y, int but, Pick *p)
     if (!(t > 0 && t < 1e8)) break;
   }
   if (t > 0 && t < 1e8 && k < 40 && fabs(a) <= 1e-7 * t + 1e-7) { best = t; p->kind = 1; }
-  for (i = 0; i < nents; i++) if (defs[ents[i].def].npart && !ents[i].hide && bears(ents[i].r, &ents[but]) && ent_through(&ents[i], vmul(fix_sub(&ents[i].fix, &view.eye), -1), ray, &a, &b) && a > 0 && a < best && !rests_on(i, but)) { best = a; p->kind = 2; p->i = i; }
+  for (i = 0; i < nents; i++) if (defs[ents[i].def].npart && !ents[i].hide && bears(ents[i].r, &ents[but]) && (j = spans(&ents[i], vmul(fix_sub(&ents[i].fix, &view.eye), -1), ray)) && !rests_on(i, but)) while (j--) if (span[j].in > 0 && span[j].in < best) { best = span[j].in; p->kind = 2; p->i = i; }
   if (VAR(V_BLOCKS)) for (i = 0; i < nblocks; i++) {
     const Block *q = &blocks[i]; V3 o = vsub(view.eyed, q->at); double c = vdot(o, ray), R = q->r + q->h; if (q->hide || vdot(o, o) - c * c > R * R || !bears(q->r, &ents[but])) continue;
     g = vdot(ray, q->f.u); if (g > -1e-6) continue;
@@ -116,15 +162,15 @@ static int under(double x, double y, int but, Pick *p)
 void lay(Ent *e)
 {
   Pick p; double la, lo, h, best = -1e30, slack; V3 n, u, back; int i, on = -1; const Def *d = &defs[e->def]; char b[64];
-  ent_put(e, "on", NULL); if (mouse_x < 0 || !pick(mouse_x, mouse_y, win_w, win_h, &p) || p.kind < 2 || &ents[p.i] == e) return;
+  ent_put(e, "on", NULL); ent_put(e, "up", NULL); if (mouse_x < 0 || !pick(mouse_x, mouse_y, win_w, win_h, &p) || p.kind < 2 || &ents[p.i] == e) return;
   ent_work_out(e); slack = 2 * p.dist / view.fy + .001; if (!bears(p.kind == 2 ? ents[p.i].r : blocks[p.i].r, e)) return;
-  if (p.kind == 2 && ent_top(&ents[p.i], p.lat, p.lon, &h, &n) && fabs(h - p.alt) < slack) { ent_put(e, "on", ents[p.i].name); return; }
+  if (p.kind == 2 && ent_top(&ents[p.i], p.lat, p.lon, p.alt, &h, &n) && fabs(h - p.alt) < slack) { lie_on(e, &ents[p.i], p.lat, p.lon, h); return; }
   if (p.kind == 3 && roof_top(p.lat, p.lon, &h) && fabs(h - p.alt) < slack) { ent_put(e, "on", "roof"); return; }
   /* the side of something: come back from it by half of what is being put down, and put it at its foot */
   u = enu_at(p.lat, p.lon).u; back = vnorm(vmad(vmul(p.rel, -1), u, vdot(p.rel, u))); geodetic(vmad(vadd(view.eyed, p.rel), back, hypot((d->hi[0] - d->lo[0]) * e->sc[0], (d->hi[1] - d->lo[1]) * e->sc[1]) / 2), &la, &lo, &h);
   snprintf(b, sizeof b, "%.12f", la); ent_put(e, "lat", b); snprintf(b, sizeof b, "%.12f", lo); ent_put(e, "lon", b);
-  for (i = 0; i < nents; i++) if (&ents[i] != e && bears(ents[i].r, e) && ent_top(&ents[i], la, lo, &h, &n) && h < p.alt + slack && h > best) { best = h; on = i; }
-  if (on >= 0) ent_put(e, "on", ents[on].name);
+  for (i = 0; i < nents; i++) if (&ents[i] != e && bears(ents[i].r, e) && top_at(&ents[i], vsub(ecef(la, lo, 0), fix_d(&ents[i].fix)), enu_at(la, lo).u, p.alt + slack, NO_HIGHER, &h) && h > best) { best = h; on = i; }
+  if (on >= 0) lie_on(e, &ents[on], la, lo, best);
 }
 
 int slide(int i, double x0, double y0, double x1, double y1)
@@ -134,8 +180,8 @@ int slide(int i, double x0, double y0, double x1, double y1)
   dl = b.lon - a.lon; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
   mpf_init2(t, PREC); mpf_set_d(t, b.lat - a.lat); mpf_add(t, t, e->geo.lat); la = mpf_get_d(t); if (fabs(la) > 90) { mpf_clear(t); return 0; }
   mp_text(t, 24, s, sizeof s); ent_put(e, "lat", s); mpf_set_d(t, dl); mpf_add(t, t, e->geo.lon); lo = mpf_get_d(t); mp_text(t, 24, s, sizeof s); ent_put(e, "lon", s); mpf_clear(t);
-  if (b.kind == 2 && ent_top(&ents[b.i], la, lo, &h, &n)) ent_put(e, "on", ents[b.i].name);
-  else if (b.kind == 3 && roof_top(la, lo, &h)) ent_put(e, "on", "roof");
-  else if (!was || a.kind != b.kind || (j = ent_find(was)) < 0 || !ent_top(&ents[j], la, lo, &h, &n)) ent_put(e, "on", NULL);
+  if (b.kind == 2 && ent_top(&ents[b.i], la, lo, b.alt, &h, &n)) lie_on(e, &ents[b.i], la, lo, h);
+  else if (b.kind == 3 && roof_top(la, lo, &h)) { ent_put(e, "on", "roof"); ent_put(e, "up", NULL); }
+  else if (!was || a.kind != b.kind || (j = ent_find(was)) < 0 || !ent_top(&ents[j], la, lo, INFINITY, &h, &n)) { ent_put(e, "on", NULL); ent_put(e, "up", NULL); }
   return 1;
 }

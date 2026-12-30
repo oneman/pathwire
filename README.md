@@ -61,7 +61,7 @@ Everything is a command. Keys and the mouse only type them for you (`bind` lists
     add cardstock yaw=view color=red
     put note yard_picnic_table
 
-Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
+Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on up yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
 
 A new kind of thing is a few shapes, and copies of it all change when it does:
 
@@ -75,7 +75,7 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
 
 Whatever you add, move, change or delete is still so the next time, without saving. It is written a moment after each change, beside the world it was done to: `world/virginia.cfg` is never touched, and what you did to it is in `world/virginia.placed.cfg`, as commands. A newer `virginia.cfg` keeps your things.
 
-Things you put down with the cursor rest on what is under it: a table, a roof, another sheet. `on=` says which. Take the table away and the paper is on the ground.
+Things you put down with the cursor rest on what is under it: a table, a roof, another sheet. `on=` says which, and `up=` how far up it if that is not its top, such as a deck under a mast. Take the table away and the paper is on the ground.
 
 `revert` goes back to the world as it came. Neither that nor `clear` throws away what was placed: it is moved to a file with the date in its name, and `load` brings it back. `save world/mine.cfg` writes everything to one file, to give to someone or to start from. With two windows on one world, only the first one keeps things. `--shot` and `--batch` only keep what they are told to, with `keep`.
 
