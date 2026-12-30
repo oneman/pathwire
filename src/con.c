@@ -60,11 +60,12 @@ typedef struct { uint32_t *p; int w, h; } Fb;
 static inline void blend(uint32_t *d, uint32_t c, int a)                      /* a 0..256 */
 {
   uint32_t rb = *d & 0xff00ff, g = *d & 0xff00; rb += (((c & 0xff00ff) - rb) * a >> 8) & 0xff00ff; (void)rb;
-  { int r = *d >> 16 & 255, gg = g >> 8, b = *d & 255; r += (((int)(c >> 16 & 255) - r) * a) >> 8; gg += (((int)(c >> 8 & 255) - gg) * a) >> 8; b += (((int)(c & 255) - b) * a) >> 8; *d = r << 16 | gg << 8 | b; }
+  { int r = *d >> 16 & 255, gg = g >> 8, b = *d & 255; r += (((int)(c >> 16 & 255) - r) * a) >> 8; gg += (((int)(c >> 8 & 255) - gg) * a) >> 8; b += (((int)(c & 255) - b) * a) >> 8; if (over_lo) { int o = *d >> 24; o += ((255 - o) * a) >> 8; *d = (uint32_t)o << 24; } else *d = 0; *d |= r << 16 | gg << 8 | b; }
 }
 static void rect(Fb *f, int x, int y, int w, int h, uint32_t c, int a)
 {
   int i, j, x1 = x + w > f->w ? f->w : x + w, y1 = y + h > f->h ? f->h : y + h; if (x < 0) x = 0; if (y < 0) y = 0;
+  if (over_lo && x < x1) for (j = y; j < y1; j++) { if (x < over_lo[j]) over_lo[j] = x; if (x1 > over_hi[j]) over_hi[j] = x1; }
   for (j = y; j < y1; j++) for (i = x; i < x1; i++) blend(&f->p[(size_t)j * f->w + i], c, a);
 }
 static void txt(Fb *f, int x, int y, const char *s, int k, uint32_t c, int shadow)

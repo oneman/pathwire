@@ -41,7 +41,7 @@ static void *worker(void *a)
   return NULL;
 }
 static double now(void);
-static void parallel(int n, void (*f)(int, int))
+void parallel(int n, void (*f)(int, int))
 {
   if (n <= 0) return;
   pthread_mutex_lock(&mu); job = f; job_n = n; atomic_store(&job_i, 0); job_left = nthreads - 1; job_gen++; pthread_cond_broadcast(&go); pthread_mutex_unlock(&mu);
@@ -267,6 +267,16 @@ static void patch_lines(Patch *p)
   }
 }
 
+/* the same for rt.c: 12 floats to a stretch of line, then where each square's list starts and the lists */
+int ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, int **cell)
+{
+  Patch p; int i, n = CELLS * CELLS + 1; memset(&p, 0, sizeof p); p.lat0 = lat0; p.lon0 = lon0; p.dla = dla; p.dlo = dlo; p.my = m_per_lat(lat0 + dla / 2) * dla; p.mx = m_per_lon(lat0 + dla / 2) * dlo;
+  *seg = NULL; *cell = NULL; patch_lines(&p); if (!p.nseg) return 0;
+  *seg = calloc(p.nseg, 12 * sizeof(float)); *cell = malloc((n + p.cellat[n - 1]) * sizeof(int)); memcpy(*cell, p.cellat, n * sizeof(int)); memcpy(*cell + n, p.cell, p.cellat[n - 1] * sizeof(int));
+  for (i = 0; i < p.nseg; i++) { const Seg *g = &p.seg[i]; float *f = *seg + 12 * i; f[0] = g->x0; f[1] = g->y0; f[2] = g->x1; f[3] = g->y1; f[4] = g->s0; f[5] = g->len; f[6] = f[7] = LINE_HW[g->cls]; f[8] = g->cls; }
+  free(p.seg); free(p.cell); return p.nseg;
+}
+
 static void patch_build(Patch *p)
 {
   int i, j; double res = p->my / N, hlo = 1e9, hhi = -1e9;
@@ -320,7 +330,7 @@ static Patch *patch_get(int lev, int ix, int iy)
   return p;
 }
 static void patch_free(Patch *p) { free(p->seg); free(p->cell); free(p->slope); free(p->lit); free(p); }
-void ground_changed(void) { int i; for (i = 0; i < NHASH; i++) if (hash[i]) { patch_free(hash[i]); hash[i] = NULL; } npatch = 0; }
+void ground_changed(void) { int i; rt_ground_changed(); for (i = 0; i < NHASH; i++) if (hash[i]) { patch_free(hash[i]); hash[i] = NULL; } npatch = 0; }
 static void patch_trim(void)                                                /* drop what has not been seen lately */
 {
   static Patch *keep[NHASH]; int i, n = 0, age = npatch > 12000 ? 1 : npatch > 6000 ? 10 : 60;
@@ -1023,6 +1033,7 @@ static void resolve(uint32_t *out, int stride) { dst = out; dst_stride = stride;
 int render(uint32_t *out, int w, int h, int stride, int reset)
 {
   double t = now(); if (h > BAND * MAXBAND) return 0;
+  if (rt_on) { static int n; if (reset) { rt_frame(w, h, 0, -1, 0); rt_frame(w, h, 0, -1, 0); } n = rt_still(w, h, 0); rt_read(out, stride); render_ms = now() - t; return n; }
   if (reset) samples = 0;
   scene(w, h, -1); view_jit(1); parallel(h, shade_row); samples++; view_jit(-1); resolve(out, stride);
   render_ms = now() - t; return samples;
@@ -1043,7 +1054,8 @@ static void stretch_row(int y, int t)
 }
 void render_fast(uint32_t *out, int w, int h, int stride, int less, double ms)
 {
-  double t = now(), t1; int n, q = LESS[less].q, div = LESS[less].div; soft = LESS[less].soft; out_w = w; out_h = h; out_div = div; w = (w + div - 1) / div; h = (h + div - 1) / div; if (h > BAND * MAXBAND) return;
+  double t = now(), t1; if (rt_on) { render_pending = rt_frame(w, h, less, ms, 0); render_ms = now() - t; render_shade_ms = rt_ms; return; }
+  int n, q = LESS[less].q, div = LESS[less].div; soft = LESS[less].soft; out_w = w; out_h = h; out_div = div; w = (w + div - 1) / div; h = (h + div - 1) / div; if (h > BAND * MAXBAND) return;
   samples = 0; scene(w, h, ms); step = q; t1 = now();
   if (q == 1) parallel(h, shade_row); else { n = (h - 2 + q) / q; parallel(n + 1, coarse_row); parallel(n, between); if (stars()) parallel(h, star_row); }
   samples = 1; if (div == 1) resolve(out, stride); else { dst = out; dst_stride = stride; parallel(out_h, stretch_row); } samples = 0; render_shade_ms = now() - t1; render_ms = now() - t;
@@ -1067,6 +1079,7 @@ int render_slow(uint32_t *out, int w, int h, int stride, int reset, double ms)
 int pick(double x, double y, int w, int h, Pick *p)
 {
   int ix = clampd(x * bw / w, 0, bw - 1), iy = clampd(y * bh / h, 0, bh - 1); uint32_t id; double px, py, z; V3 ray; const Tri *t;
+  if (rt_on) return rt_pick(x, y, w, h, p);
   memset(p, 0, sizeof *p); if (!bw) return 0;
   id = ib[(size_t)iy * bw + ix]; if (id == 0xffffffffu) return 0;
   t = &bag[id >> 26].t[id & 0x3ffffff]; px = (x * bw / w - view.cx) / view.fx; py = (y * bh / h - view.cy) / view.fy; ray = vmad(vmad(view.f, view.r, px), view.u, -py);
@@ -1079,6 +1092,7 @@ int pick(double x, double y, int w, int h, Pick *p)
 /* pixels of the last frame that look at the earth and have nothing in them; there must never be any */
 int render_holes(void)
 {
+  if (rt_on) return rt_holes();
   int x, y, n = 0; double R = WGS_B - 12000, ax = 1 / WGS_A, az = 1 / WGS_B; V3 o = v3(view.eyed.x * ax, view.eyed.y * ax, view.eyed.z * az);
   for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (ib[(size_t)y * bw + x] == 0xffffffffu) {
     double px = (x + .5 - bw / 2.) / view.fx, py = (y + .5 - bh / 2.) / view.fy, a, b, c, k = R / WGS_B; V3 d = vmad(vmad(view.f, view.r, px), view.u, -py); d.x *= ax; d.y *= ax; d.z *= az;

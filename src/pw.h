@@ -163,6 +163,24 @@ int  project(V3 rel, double *x, double *y);             /* eye-relative to view 
 void ground_changed(void);
 extern double render_ms, render_shade_ms; extern int render_tris, render_patches, render_pending;
 
+void parallel(int n, void (*f)(int i, int thread));      /* f for every i below n, on every core */
+int  ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, int **cell);
+extern double grid_lat, grid_lon;
+
+/* ---- rt.c: the same picture by ray tracing, on a graphics card that can. render(), render_fast() and pick() use it when rt_on ---- */
+extern int rt_on; extern char rt_name[256]; extern double rt_ms, rt_cpu_ms, rt_scale;   /* what the last frame took on the card, and here; how much of the window's width was worked out */
+int  rt_start(void *xcb, uint32_t win, int must);        /* win 0: no window. must: say why not, and use the processor's Vulkan if that is all there is */
+int  rt_frame(int w, int h, int less, double ms, int show);    /* one while moving; returns how much ground is still to come */
+int  rt_still(int w, int h, int show);                   /* another of the same view, for the average; returns how many so far */
+void rt_again(int w, int h);                             /* only the writing has changed */
+void rt_read(uint32_t *out, int stride);
+int  rt_holes(void);
+int  rt_pick(double x, double y, int w, int h, Pick *p);
+void rt_ground_changed(void);
+uint32_t *rt_over(int w, int h);                         /* clear glass to write on */
+void rt_stop(void);
+extern int *over_lo, *over_hi;                           /* what has been written on in each row of it, NULL for none */
+
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
 enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, NVAR };
