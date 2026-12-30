@@ -4,6 +4,7 @@
  */
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,13 +95,15 @@ static void event(xcb_generic_event_t *ev)
   case XCB_BUTTON_RELEASE: { xcb_button_release_event_t *p = (void *)ev; if (p->detail > 3) break; if (drag && !dragged) { sprintf(b, "mouse%d", p->detail); cmd_key(b, 1); } drag = 0; break; }
   case XCB_MOTION_NOTIFY: { xcb_motion_notify_event_t *m = (void *)ev; double dx = m->event_x - mouse_x, dy = m->event_y - mouse_y; mouse_x = m->event_x; mouse_y = m->event_y;
     if (!drag || (!dragged && hypot(mouse_x - dx0, mouse_y - dy0) < 4)) break;
-    if (!dragged) { dragged = 1; dx = mouse_x - dx0; dy = mouse_y - dy0; }
-    if (drag == 4) { Pick q; if (pick(mouse_x, mouse_y, win_w, win_h, &q) && q.kind == 1) cmdf("put . %.15g,%.15g", q.lat, q.lon); }
-    else if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else cmdf("orbit %g %g", dx * .25, (cam.walk ? -dy : dy) * -.25);
+    { int more = dragged; if (!dragged) { dragged = 1; dx = mouse_x - dx0; dy = mouse_y - dy0; }
+    if (drag == 4) { if (sel >= 0) cmdf("slide . %g %g %g %g%s", mouse_x - dx, mouse_y - dy, mouse_x, mouse_y, more ? " more" : ""); break; } }
+    if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else cmdf("orbit %g %g", dx * .25, (cam.walk ? -dy : dy) * -.25);
     break; }
   case 0: { xcb_generic_error_t *e = (void *)ev; fprintf(stderr, "pathwire: X error %d (request %d)\n", e->error_code, e->major_code); break; }
   }
 }
+
+static void stop(int n) { quit = 1; signal(n, SIG_DFL); }                    /* told to go: put things away first. Twice: go. */
 
 static void usage(void)
 {
@@ -126,11 +129,12 @@ int main(int argc, char **argv)
   geo_start(); render_start(th);
   snprintf(p, sizeof p, "%s/data", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".");
   if (!data_load(p)) fprintf(stderr, "pathwire: no map data in %s, so the earth is bare\n", p);
-  cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
+  keeping = !shot && !batch; cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
   for (i = 0; i < nex; i++) cmd(ex[i]);
   if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); return 0; }
   if (batch) return 0;
   if (!open_window()) return 1;
+  signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
   for (last = now(); !quit; ) {
     xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 }; double t = now(), dt = fmin(t - last, .1); last = t;
@@ -151,6 +155,6 @@ int main(int argc, char **argv)
     if (con_open) con_draw(fb, win_w, win_h);
     present();
   }
-  xcb_disconnect(xc);
+  keep_now(0); xcb_disconnect(xc);
   return 0;
 }

@@ -2,10 +2,13 @@
 # the commands: what they print when given these is known. Run by: make check
 cd "$(dirname "$0")/.." || exit 1
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
-want() { # what, commands, text it must print
-  got=$(./pathwire --batch --exec "$2" 2>&1)
-  case "$got" in *"$3"*) echo "ok     $1" ;; *) echo "WRONG  $1: wanted '$3', got:"; echo "$got" | sed 's/^/         /'; bad=1 ;; esac
+n=100
+want() { # what, commands, text it must print, world. Four at a time; said waits for them and tells
+  n=$((n + 1)); ( got=$(./pathwire ${4:-} --batch --exec "$2" 2>&1)
+  case "$got" in *"$3"*) echo "ok     $1" ;; *) echo "WRONG  $1: wanted '$3', got:"; echo "$got" | sed 's/^/         /' ;; esac ) >"$t/$n.said" &
+  [ $((n % 4)) -ne 0 ] || wait
 }
+said() { wait; cat "$t"/*.said; if grep -q '^WRONG' "$t"/*.said; then bad=1; fi; rm -f "$t"/*.said; }
 here='clear; goto 37.2341 -76.7826 10m; add ruler r1 yaw=33.25 serial=42 note="top drawer"; copy r1 r2 serial=43'
 want "anything can be hung on a thing"     "$here; info r1" 'top drawer'
 want "a copy keeps it, but for what differs" "$here; info r2" '43'
@@ -17,6 +20,32 @@ want "a new kind of thing"                 'clear; goto jamestown; def slab "a s
 want "a bad shape is refused"              'def z "q"; blob 0 0 0; }' 'no such shape'
 want "a place off the earth is refused"    'clear; add ruler x lat=99; info x' 'there is no x'
 want "yard to capitol"                     'dist shipyard us_capitol' '217 km'
+
+# what is placed stays: two starts of the same world, the second told nothing
+table='add picnic_table table lat=37.2341 lon=-76.7826 yaw=20'
+for w in 1 2 3 4 5; do printf 'clear\n%s\nadd ruler r lat=37.2342 lon=-76.7826\n' "$table" >"$t/w$w.cfg"; done
+want "letter paper is 11 in long"          "$here; add letter p; info p" '11 in long, 8-1/2 in wide'
+want "cardstock is 9 thousandths thick"    "$here; add cardstock p; info p" '0.009 in high'
+want "paper lies on the table, 30 in up"   "$here; $table; add letter p; put p table; dist p table" 'straight through 762 mm  2 ft 6 in'
+want "and on the ground if the table goes" "$here; $table; add letter p; put p table; move table 5m 0; dist p table" 'straight through 5.00 m'
+said
+want "a sheet is placed and written on"    'add letter p text="stay|put" lat=37.23410123456789012345 lon=-76.7826 on=table; del r; keep' 'kept: 1 thing' "$t/w1.cfg"
+want "whatever is written on it"           'add letter p lat=1 lon=1 text="a; b \"c; d\" // e"; add letter q lat=1 lon=1 text="x;y"; keep' 'kept: 2 things' "$t/w5.cfg"
+want "one is placed, all is cleared"       'add letter p lat=1 lon=1; keep; clear; add letter q lat=2 lon=2; keep' 'is still in' "$t/w2.cfg"
+want "one is placed and taken back"        'add letter p lat=1 lon=1; keep; undo; keep' 'kept: 0 things' "$t/w3.cfg"
+want "one is placed"                       'add letter p lat=1 lon=1; keep' 'kept: 1 thing' "$t/w4.cfg"
+said; echo 'add letter p lat=5 lon=5' >>"$t/w4.cfg"
+want "it is there next time, to the digit" 'info p' 'lat = 37.23410123456789012345' "$t/w1.cfg"
+want "and still on the table"              'info p' 'on = table' "$t/w1.cfg"
+want "with every word on it"               'info p' 'text = a; b "c; d" // e' "$t/w5.cfg"
+want "and on the other"                    'info q' 'text = x;y' "$t/w5.cfg"
+want "what was taken away stays away"      'info r' 'there is no r' "$t/w1.cfg"
+want "a cleared world stays clear"         'list' '1 thing placed' "$t/w2.cfg"
+want "an undone sheet stays undone"        'info p' 'there is no p' "$t/w3.cfg"
+want "a new p in the world leaves ours be" 'info letter_1' 'lat = 1' "$t/w4.cfg"
+said
+want "revert brings back the world"        'revert; list' 'picnic_table' "$t/w2.cfg"
+said
 ./pathwire --batch --exec "$here; move r2 0 1/64in; def w \"a thing\"; box 0 0 0 1in 2in 3in steel; }; add w w1; save $t/a.cfg" >/dev/null
 ./pathwire "$t/a.cfg" --batch --exec "save $t/b.cfg" >/dev/null
 if [ -s "$t/a.cfg" ] && tail -n +2 "$t/a.cfg" >"$t/a" && tail -n +2 "$t/b.cfg" >"$t/b" && cmp "$t/a" "$t/b"; then echo "ok     saved, loaded and saved again is the same"; else echo "WRONG  save and load"; diff "$t/a.cfg" "$t/b.cfg" | head; bad=1; fi

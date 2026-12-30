@@ -677,6 +677,7 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
   double kx = e->sc[0], ky = e->sc[1], kz = e->sc[2], a, b; int f = t->face;
   if (p->kind == P_BOARD) {
     int cols, rows, z = p->axis == 'z'; const char *s; double w, h = z ? p->s[1] : p->s[2]; board_fit(p, e, &w, &cols, &rows, &s);
+    if (p->mat == M_PAPER && fmin(w / 2 - fabs(q.x), h / 2 - fabs(z ? q.y : q.z - h / 2)) < h * .036) return z && f == 5 ? c : cmul(c, .7f);     /* no frame round a sheet of paper */
     if (z ? f == 5 : f == 2 || f == 3) return text_on(s, cols, rows, f == 3 ? w / 2 - q.x : q.x + w / 2, z ? h / 2 - q.y : h - q.z, w, h, col(p->ink), c);
     return cmul(c, .7f);
   }

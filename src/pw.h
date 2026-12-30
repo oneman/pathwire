@@ -16,6 +16,7 @@
 #include <gmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define PREC 256
 #define PI 3.14159265358979323846
@@ -123,6 +124,7 @@ typedef struct {
   char *a, *b; int link;                 /* a link joins two others */
   V3 bx, by, bz, mid; double r;          /* earth-fixed axes; middle from fix; radius */
   V3 rel;                                /* fix - eye, this frame */
+  unsigned round;                        /* when it was last worked out */
 } Ent;
 extern Def *defs; extern int ndefs;
 extern Ent *ents; extern int nents, sel;
@@ -158,6 +160,25 @@ int  project(V3 rel, double *x, double *y);             /* eye-relative to view 
 void ground_changed(void);
 extern double render_ms; extern int render_tris, render_patches;
 
+/* ---- touch.c: what lies on what ---- */
+int  ent_top(const Ent *e, double lat, double lon, double *h, V3 *n);    /* how high e's top is there, m above the sea, and which way it faces; 0 = it is not there */
+int  roof_top(double lat, double lon, double *h);                        /* the same for the plain buildings */
+void lay(Ent *e);                                                        /* e has just been put at the cursor: rest it on what is there */
+int  slide(int i, double x0, double y0, double x1, double y1);           /* move ents[i] as far as the cursor went, over what is under it */
+
+/* ---- keep.c: what you place stays ---- */
+typedef struct Base Base;
+extern int keeping;                                /* a window is open: keep by itself. Else only when told to. */
+extern int keep_reading;                           /* what was kept is being put back */
+void keep_open(const char *name);                  /* this world has just been loaded: remember how it came, and put back what was placed in it */
+void keep_saved(const char *path);                 /* this file now holds the world as it is */
+void keep_later(void);  void keep_tick(void);      /* something changed; is it time to write it down */
+int  keep_now(int always);
+void keep_aside(void);  void keep_clear(void);     /* put what is kept in another file, now or before it is next written over */
+int  keep_orphan(int argc, char **argv);           /* a line that makes no sense now, but may later: do not lose it */
+const char *keep_name(void);
+Base *keep_which(void);  void keep_use(Base *b);
+
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
 enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
@@ -176,6 +197,9 @@ void cmd_key(const char *key, int down);
 void cmd_frame(double dt);
 int  cmd_complete(const char *s, char *out, size_t n);
 void world_text(char **out, size_t *n);
+void word_write(FILE *f, const char *s);           /* quoted if it has to be */
+void ent_write(FILE *f, const Ent *e);             /* the line that makes it again */
+void mp_text(const mpf_t v, int places, char *out, size_t n);
 extern int con_open;
 void con_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */

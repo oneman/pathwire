@@ -29,7 +29,9 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 |---|---|
 | wheel | zoom, to and from what is under the cursor |
 | left drag, right drag | slide the earth, turn round |
+| o, k | a sheet of letter paper, or of cardstock, where the cursor is |
 | shift + left drag | slide what is selected |
+| [ ], x, y, z | turn it, take it away, another like it, undo |
 | w a s d, q e, r v, = - | move, turn, tilt, in and out |
 | 1 2 3 4 5 0 | the yard, the shipyard, Williamsburg, Washington, Virginia, the earth |
 | , . n | sun back and on a quarter hour, sun as it is now |
@@ -51,9 +53,11 @@ Everything is a command. Keys and the mouse only type them for you (`bind` lists
     link shipyard us_capitol "the drive"
     add billboard b1 text="James City County|founded 1634"
     sun 2026-06-21 ; sun 17:30
-    save world/mine.cfg
+    add letter note text="KEEP OFF|THE GRASS"
+    add cardstock yaw=view color=red
+    put note yard_picnic_table
 
-Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
+Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
 
 A new kind of thing is a few shapes, and copies of it all change when it does:
 
@@ -62,6 +66,14 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
     }
 
 [world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things.
+
+## What you place stays
+
+Whatever you add, move, change or delete is still so the next time, without saving. It is written a moment after each change, beside the world it was done to: `world/virginia.cfg` is never touched, and what you did to it is in `world/virginia.placed.cfg`, as commands. A newer `virginia.cfg` keeps your things.
+
+Things you put down with the cursor rest on what is under it: a table, a roof, another sheet. `on=` says which. Take the table away and the paper is on the ground.
+
+`revert` goes back to the world as it came. Neither that nor `clear` throws away what was placed: it is moved to a file with the date in its name, and `load` brings it back. `save world/mine.cfg` writes everything to one file, to give to someone or to start from. With two windows on one world, only the first one keeps things. `--shot` and `--batch` only keep what they are told to, with `keep`.
 
 ## How exact
 
@@ -83,6 +95,7 @@ To sharpen a place, bake another box of it: see `tools/bake.py`. Whose data it i
     src/pw.h      every struct
     src/units.c   exact lengths          src/geo.c     the spheroid and the sun
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
+    src/touch.c   what lies on what      src/keep.c    what you place stays
     src/render.c  the picture            src/cmd.c     commands, keys, undo, save
     src/con.c     console and labels     src/main.c    the window: xcb and shared memory
 
