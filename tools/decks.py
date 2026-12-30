@@ -12,6 +12,8 @@ CLEAR, DEPTH = 5.03, 1.45                                          # 16 ft 6 in 
 HW = {0: 6.5, 1: 5.5, 2: 5., 3: 4.2, 4: 3.6, 5: 3.2, 9: 2.3}       # LINE_HW in render.c, but a railway's bed
 GRADE = {0: .035, 1: .045, 2: .05, 3: .055, 4: .06, 5: .07, 9: .018}
 STEP = 10.
+# bridges whose height over the water is published: middle of the high part, how far it reaches each way, m, and the room under it, m
+KNOWN = [(38.7927, -77.0376, 100, 21.336)]                         # the Woodrow Wilson Bridge's draw span: 70 ft
 LAT0 = 37.95; KX, KY = 111320 * np.cos(np.radians(LAT0)) * 1.0008, 110990.
 
 def lon_m(la): la = np.radians(la); return np.radians(6378137. * np.cos(la) / np.sqrt(1 - .00669437999 * np.sin(la) ** 2))      # metres in a degree east
@@ -176,7 +178,9 @@ def solve(rows, roads, ground, log=print):
     from scipy.sparse.linalg import splu
     LU = splu(A)
     wet = np.zeros(n, bool); wet[inv] = ground.at(P[inv, 1], P[inv, 0], 'w') > .5
-    low = np.full(n, -1e9); low[wet] = z0[wet] + 3.5 + DEPTH; ceil = np.full(n, 1e9); pins = set()
+    low = np.full(n, -1e9); low[wet] = z0[wet] + 3.5 + DEPTH
+    for la, lo, r, room in KNOWN: k = inner & (np.hypot(XY[:, 0] - lo * KX, XY[:, 1] - la * KY) < r); low[k] = z0[k] + room + DEPTH
+    ceil = np.full(n, 1e9); pins = set()
     for attempt in range(40):
         z = z0.copy(); z[inv] = -1e9
         for turn in range(9):
