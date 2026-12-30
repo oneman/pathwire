@@ -3,6 +3,7 @@
  * A standard object is just a definition that gets copied a lot. An entity is
  * a list of key=value facts, any you like; the ones listed in ent_work_out
  * place it, turn it, stretch it and colour it, the rest are kept and shown.
+ * What lies on what is in touch.c.
  */
 #include <ctype.h>
 #include <math.h>
@@ -107,6 +108,7 @@ bad:
 void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, const char **text)
 {
   const char *t = p->text ? p->text : "", *s; int c = 0; double h = p->axis == 'z' ? p->s[1] : p->s[2];
+  if (!strcmp(t, "@text")) t = e && e->text ? e->text : "";
   if (!strcmp(t, "@")) t = e && e->text ? e->text : e && e->label ? e->label : e ? e->name : "sign";
   for (*cols = 0, *rows = 1, s = t; *s; s++) if (*s == '|') { ++*rows; c = 0; } else if (++c > *cols) *cols = c;    /* | starts a new line */
   if (!*cols) *cols = 1;
@@ -192,9 +194,12 @@ void ent_del(int i)
 }
 void ents_clear(void) { while (nents) ent_del(nents - 1); sel = -1; }
 
-void ent_work_out(Ent *e)
+static unsigned round_;                   /* which working out this is, so that a pile is done once, from the bottom up */
+static void work_out(Ent *e)
 {
-  Def *d = &defs[e->def]; const char *s; double lo[3], hi[3], la, lo_, L, W, c, n, cy, sy; int level, i, j; Enu f; V3 up, x, y;
+  Def *d = &defs[e->def]; const char *s; double lo[3], hi[3], la, lo_, L, W, c, n, cy, sy; int level, i, j, held = 0; Enu f; V3 up, x, y, top;
+  if (e->round == round_) return;
+  e->round = round_;
   e->link = !strcmp(d->name, "link"); e->a = (char *)ent_get(e, "a"); e->b = (char *)ent_get(e, "b");
   e->label = ent_get(e, "label"); e->text = ent_get(e, "text");
   if (!(s = ent_get(e, "lat")) || mpf_set_str(e->geo.lat, s, 10)) mpf_set_ui(e->geo.lat, 0);
@@ -214,9 +219,14 @@ void ent_work_out(Ent *e)
   x = vadd(vmul(f.e, cy), vmul(f.n, -sy)); y = vadd(vmul(f.e, sy), vmul(f.n, cy)); up = f.u;      /* yaw: the bearing its y axis points along */
   c = ground(la, lo_, .01);
   s = ent_get(e, "msl"); e->agl = !s;
+  if (e->agl && (s = ent_get(e, "on"))) {                   /* on=: it lies on that, wherever that has got to; if that is not under it, on the ground */
+    double h; i = ent_find(s);
+    if (i >= 0 && &ents[i] != e) { work_out(&ents[i]); held = ent_top(&ents[i], la, lo_, &h, &top); } else if (i < 0 && !strcmp(s, "roof")) { held = roof_top(la, lo_, &h); top = f.u; }
+    if (held) { c = h + 2e-5; if (!level) { x = vnorm(vmad(x, top, -vdot(x, top))); y = vcross(top, x); up = top; } }
+  }
   if (e->agl) {
     double ky = m_per_lat(la), kx = m_per_lon(la), lift = 0; s = ent_get(e, "alt");
-    if (!level && L > 0) {                                  /* lie along the ground, and clear of every bump under it */
+    if (!level && !held && L > 0) {                                  /* lie along the ground, and clear of every bump under it */
       double g[5][5], sx, sy_;
       for (i = 0; i < 5; i++) for (j = 0; j < 5; j++) {
         double px = lo[0] + L * i / 4, py = lo[1] + W * j / 4, E = px * cy + py * sy, N = -px * sy + py * cy;
@@ -237,10 +247,12 @@ void ent_work_out(Ent *e)
   e->r = sqrt(n) / 2;
 }
 
+void ent_work_out(Ent *e) { round_++; work_out(e); }
+
 void ents_work_out(void)
 {
-  int i, j;
-  for (i = 0; i < nents; i++) ent_work_out(&ents[i]);
+  int i, j; round_++;
+  for (i = 0; i < nents; i++) work_out(&ents[i]);
   for (i = 0; i < nblocks; i++) blocks[i].hide = 0;
   for (j = 0; j < nents; j++) if (ents[j].clear > 0) {        /* clear=60m: this stands in for the plain buildings round it */
     double la = mpf_get_d(ents[j].geo.lat), lo = mpf_get_d(ents[j].geo.lon), kx = m_per_lon(la), ky = m_per_lat(la);

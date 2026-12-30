@@ -2,6 +2,7 @@ obj/
 pathwire
 cache/
 world/mine.cfg
+world/*.placed*
 pathwire-*.png
 *.pyc
 __pycache__/
