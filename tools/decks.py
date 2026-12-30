@@ -181,6 +181,16 @@ def solve(rows, roads, ground, log=print):
     low = np.full(n, -1e9); low[wet] = z0[wet] + 3.5 + DEPTH
     for la, lo, r, room in KNOWN: k = inner & (np.hypot(XY[:, 0] - lo * KX, XY[:, 1] - la * KY) < r); low[k] = z0[k] + room + DEPTH
     ceil = np.full(n, 1e9); pins = set()
+    def pin(q, top):                                               # stays down, and what leads up from it climbs no more than 1 in 10
+        far, h = {q: top}, [(top, q)]
+        while h:
+            y, i = heapq.heappop(h)
+            if y > far[i]: continue
+            ceil[i] = min(ceil[i], y)
+            for j, k in G[i]:
+                f = y + max(.10 * float(np.hypot(*(XY[i] - XY[j]))), fall[k])
+                if f < top + 14 and f < far.get(j, 1e9): far[j] = f; heapq.heappush(h, (f, j))
+    for q in np.flatnonzero(deg == 1).tolist(): pin(q, z0[q])      # the road goes on from there, on the ground
     for attempt in range(40):
         z = z0.copy(); z[inv] = -1e9
         for turn in range(9):
@@ -201,14 +211,7 @@ def solve(rows, roads, ground, log=print):
         log('  try %d: %d points off the ground, %d crossings still climbing' % (attempt + 1, int((z > z0 + .06).sum()), len(grow)))
         if not set(grow) - pins: break
         for q in sorted(set(grow) - pins, key=lambda q: early[q] - z0[q])[:max(1, len(grow) // 4)]:
-            pins.add(q); top = z0[q] if not inner[q] else early[q]; far, h = {q: top}, [(top, q)]
-            while h:
-                y, i = heapq.heappop(h)
-                if y > far[i]: continue
-                ceil[i] = min(ceil[i], y)
-                for j, k in G[i]:
-                    f = y + max(.10 * float(np.hypot(*(XY[i] - XY[j]))), fall[k])
-                    if f < top + 14 and f < far.get(j, 1e9): far[j] = f; heapq.heappush(h, (f, j))
+            pins.add(q); pin(q, z0[q] if not inner[q] else early[q])
     # ---- take the corners off
     up = (z > z0 + .02) | inner; num = np.r_[ea, pr[:, 0]], np.r_[eb, pr[:, 1]], np.r_[1 / np.maximum(el, 1.), np.full(len(pr), .3)]; k = up[num[0]] | up[num[1]]; na, nb, nw = (x[k] for x in num)
     lo = np.where(inner, low, z0)

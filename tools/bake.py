@@ -434,6 +434,24 @@ def network(got):
         return [r for r in rs if r['class'] != 'service' or any('is_bridge' in f['values'] for f in r['road_flags'] or [])]
     return cached(('network', 1, [round(x, 4) for x in by.bounds]), fetch), by
 
+def read_layer(name, kind):
+    b = open(os.path.join(OUT, '%s.%s.pwl' % (name, kind)), 'rb').read(); _, _, w, h, lat1, lon0, per, scale = struct.unpack('<4sIiidddd', b[:48]); r = np.frombuffer(zlib.decompress(b[64:]), np.uint8); n = w * h
+    if kind != 'h': return r.reshape(h, w).copy(), lat1, lon0, per, 1.
+    return np.cumsum(np.cumsum((r[:n].astype(np.uint16) | r[n:].astype(np.uint16) << 8).reshape(h, w), 1, dtype=np.uint16), 0, dtype=np.uint16).astype(np.int16) * scale, lat1, lon0, per, scale
+
+def river_under(pts):
+    """The satellite took bridges for land. Where there is water on both sides of one, there is water under it. pts: lon lat along every bridge."""
+    from scipy import ndimage
+    for name in ('corridor', 'peninsula', 'shipyard'):              # the finest there is along the way
+        w, lat1, lon0, per, _ = read_layer(name, 'w'); y, x = np.floor((lat1 - pts[:, 1]) * per).astype(int), np.floor((pts[:, 0] - lon0) * per).astype(int); k = (y >= 0) & (y < w.shape[0]) & (x >= 0) & (x < w.shape[1])
+        if not k.any(): continue
+        cell = (111000 / per, 111000 / per * np.cos(np.radians(lat1 - w.shape[0] / per / 2))); on = np.ones(w.shape, bool); on[y[k], x[k]] = False
+        near = ndimage.distance_transform_edt(on, sampling=cell) < 60 + cell[0] / 2; ry, rx = (int(np.ceil(100 / c)) for c in cell); j, i = np.mgrid[-ry:ry + 1, -rx:rx + 1]
+        v = np.where(near, np.maximum(w, ndimage.grey_closing(w, footprint=(j / ry) ** 2 + (i / rx) ** 2 <= 1.01)), w); new = (v > 127) & (w <= 127)
+        if not (v != w).any(): continue
+        e, _, _, _, scale = read_layer(name, 'h'); c = read_layer(name, 'c')[0]; at = ndimage.distance_transform_edt(w <= 127, return_distances=False, return_indices=True); e[new] = e[tuple(at[:, new])]; c[new] = 8
+        print('  %s: %d places under bridges are water' % (name, new.sum())); write_layer(name, 'w', lat1, lon0, per, v); write_layer(name, 'h', lat1, lon0, per, e, scale); write_layer(name, 'c', lat1, lon0, per, c)
+
 def raised(got, tags):
     """data/decks.pwd: the bridges near the interstate and the banks up to them. Returns the roads there, where each is off the ground, which cross another, and how near is near."""
     import shapely.wkb, decks
@@ -447,7 +465,11 @@ def raised(got, tags):
             m = (a + b) / 2; on = lambda x: not x or x[0] <= m <= x[1]; f = {v for x in fl if on(x['between']) for v in x['values']}
             out.append((b, *(lanes_of(r, f, tags.get(next((i for i, x in ways if on(x)), 0), {})) if m0 else (0, int(r['subclass'] == 'link'))), f, next((x['value'] for x in lv if on(x['between'])), 0)))
         return q, s, total, out
-    ground = decks.Ground(OUT); roads = decks.build(rows, cuts, RANK); S = decks.solve(rows, roads, ground, lambda *a: print(*a, flush=True)); out, piers, parts = decks.runs(roads, S, ground)
+    roads = decks.build(rows, cuts, RANK); on = []
+    for o in roads:
+        for a, b, t in zip(o.cut, o.cut[1:], o.attr):
+            if t[2]: k = np.linspace(a, b, int((b - a) * o.total / 8) + 2); on.append(np.c_[np.interp(k, o.s, o.q[:, 0]), np.interp(k, o.s, o.q[:, 1])])
+    river_under(np.concatenate(on)); ground = decks.Ground(OUT); S = decks.solve(rows, roads, ground, lambda *a: print(*a, flush=True)); out, piers, parts = decks.runs(roads, S, ground)
     decks.write(os.path.join(OUT, 'decks.pwd'), out, piers); return rows, parts, {rows[k]['id'] for i, _, j, _ in S['cross'] for k in (i, j)}, by
 
 def old_lines(classes):                                            # what lines.pwv has already, as it is
