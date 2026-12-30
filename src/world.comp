@@ -563,7 +563,7 @@ void main() {
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.out_.x || p.y >= F.out_.y) return;
   vec2 up = vec2(F.size) / vec2(F.out_), q = (vec2(p) + .5) * up; ivec2 i0 = clamp(ivec2(floor(q - F.jit)), ivec2(0), F.size - 1); vec3 m = vec3(0), v = vec3(0), lo = vec3(9), hi = vec3(-9), now = vec3(0), o; float near_ = 1e30, w = 0., k = 1.;
-  if (F.n > 0u) { o = texelFetch(ptaa, p, 0).rgb; imageStore(taa, p, vec4(mix(o, rgb(imageLoad(tmpA, p).rgb), 1. / float(F.n + 1u)), 1)); return; }
+  if (F.n > 0u) { o = texelFetch(ptaa, p, 0).rgb; imageStore(taa, p, vec4(mix(o, rgb(imageLoad(tmpA, p).rgb), 1. / float(F.n + 1u)), texelFetch(ptaa, p, 0).a)); return; }
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     ivec2 c = clamp(i0 + ivec2(i, j), ivec2(0), F.size - 1); vec4 s = imageLoad(tmpA, c); vec2 e = (vec2(c) + .5 + F.jit - q) / up; float g = exp(-2.2 * dot(e, e)) + 1e-6;
     m += s.rgb; v += s.rgb * s.rgb; lo = min(lo, s.rgb); hi = max(hi, s.rgb); near_ = min(near_, s.a); now += s.rgb * g; w += g;
@@ -576,10 +576,13 @@ void main() {
       vec2 S = vec2(textureSize(ptaa, 0)), c0 = floor(t - .5) + .5, f = t - c0, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2, u0 = (c0 - 1.) / S, u3 = (c0 + 2.) / S, u12 = (c0 + w2 / w12) / S;
       vec4 r = vec4(textureLod(ptaa, vec2(u12.x, u0.y), 0.).rgb, 1) * w12.x * w0.y + vec4(textureLod(ptaa, vec2(u0.x, u12.y), 0.).rgb, 1) * w0.x * w12.y + vec4(textureLod(ptaa, u12, 0.).rgb, 1) * w12.x * w12.y + vec4(textureLod(ptaa, vec2(u3.x, u12.y), 0.).rgb, 1) * w3.x * w12.y + vec4(textureLod(ptaa, vec2(u12.x, u3.y), 0.).rgb, 1) * w12.x * w3.y;
       o = clamp(ycc(max(r.rgb / r.a, vec3(0))), max(m - v, lo), min(m + v, hi)); k = clamp(.11 * w * (up.x < .99 ? 1. : .8), .015, .2);
+      { // what was seen here last time stood nearer. If it has slid off by now, what is left of it goes too
+        float was = textureLod(ptaa, t / S, 0.).a; ivec2 c = ivec2(t); for (int i = 0; i < 4; i++) was = min(was, texelFetch(ptaa, clamp(c + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), F.out_ - 1), 0).a);
+        if (was > 0. && was < 5e4 && was < .85 * min(near_, 6e4)) { vec3 Q = look(q) * was + F.deye; vec2 t1 = (F.pk.zw + F.pk.xy * vec2(dot(Q, F.pr), -dot(Q, F.pu)) / max(dot(Q, F.pf), 1e-9)) * vec2(F.out_) / vec2(F.psize); k = max(k, .85 * smoothstep(.1, 1., length(t1 - t) * up.x)); } }
       { float age = imageLoad(mom, i0).z; if (age > 0. && age < 4. && imageLoad(gZ, i0).y < 16.) k = max(k, .8 / age); }      // ground that something was in front of until now
     }
   }
-  imageStore(taa, p, vec4(rgb(k < 1. ? mix(o, now, k) : now), 1));
+  imageStore(taa, p, vec4(rgb(k < 1. ? mix(o, now, k) : now), min(near_, 6e4)));
 }
 #endif
 
