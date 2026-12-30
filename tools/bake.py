@@ -5,6 +5,9 @@
     v/bin/python tools/bake.py all                    everything the repository ships
     v/bin/python tools/bake.py layer NAME LAT0 LAT1 LON0 LON1 PER_DEGREE
                                                       any other box, as fine as you like
+    v/bin/python tools/bake.py mountains              the ranges on the far side
+    v/bin/python tools/bake.py mountain NAME LAT0 LAT1 LON0 LON1 PER_DEGREE
+                                                      any other box, where the ground is steep
     v/bin/python tools/bake.py roads | buildings      vectors only
 
 pathwire loads every data/*.pwl it finds and the finest one under a point
@@ -31,6 +34,43 @@ LAYERS = {
     'corridor':  (36.80, 39.05, -77.75, -76.10, 1600),    # ~65 m, shipyard to DC
     'peninsula': (36.90, 37.50, -77.00, -76.20, 3600),    # ~30 m, James City County and the shipyard
     'shipyard':  (36.965, 37.015, -76.475, -76.410, 10800),  # ~10 m
+}
+
+# the far side: heights from the Copernicus DEM, radar from 2010 to 2015. Over 11 of the 8000 m summits its highest
+# sample is 87 m short on average; the terrain tiles' is 106 m short.
+MOUNTAINS = {
+    'high_asia':     (26.0, 46.0, 66.0, 106.0, 100),      # ~1 km: Hindu Kush to Sichuan, Himalaya to Tian Shan
+    'himalaya':      (27.2, 29.2, 82.5, 89.0, 400),       # ~250 m, Dhaulagiri to Kangchenjunga
+    'karakoram':     (34.8, 37.0, 73.5, 78.0, 400),       # and Nanga Parbat
+    'pamir':         (37.5, 39.7, 71.0, 76.0, 400),
+    'tian_shan':     (41.3, 43.0, 78.0, 82.0, 400),
+    'namcha_barwa':  (29.2, 30.2, 94.4, 95.6, 400),       # and the Tsangpo gorge
+    'gongga':        (29.2, 30.1, 101.4, 102.4, 400),
+    'everest':       (27.70, 28.20, 86.50, 87.20, 1600),  # ~65 m, Cho Oyu to Makalu
+    'k2':            (35.55, 36.00, 76.20, 76.90, 1600),  # and the Gasherbrums
+    # ~65 m, one summit or a few
+    'kangchenjunga': (27.55, 27.85, 88.00, 88.30, 1600),
+    'annapurna':     (28.48, 28.82, 83.35, 84.15, 1600),  # and Dhaulagiri
+    'manaslu':       (28.40, 28.65, 84.45, 84.70, 1600),
+    'shishapangma':  (28.25, 28.45, 85.65, 85.90, 1600),
+    'nanga_parbat':  (35.10, 35.35, 74.40, 74.75, 1600),
+    'rakaposhi':     (36.05, 36.25, 74.35, 74.65, 1600),
+    'kailash':       (30.95, 31.15, 81.20, 81.45, 1600),
+    'kongur':        (38.20, 38.70, 75.00, 75.45, 1600),  # and Muztagh Ata
+    'ismoil_somoni': (38.80, 39.05, 71.90, 72.15, 1600),
+    'khan_tengri':   (41.95, 42.30, 79.95, 80.30, 1600),  # and Jengish Chokusu
+    'gongga_shan':   (29.50, 29.70, 101.75, 102.00, 1600),
+    'aoraki':        (-43.70, -43.45, 169.95, 170.35, 1600),
+    'puncak_jaya':   (-4.15, -4.00, 137.05, 137.30, 1600),
+    'low_s_peak':    (6.00, 6.15, 116.45, 116.70, 1600),
+    'fuji':          (35.25, 35.47, 138.60, 138.87, 1600),
+    'klyuchevskaya': (55.95, 56.20, 160.40, 160.85, 1600),
+    # the farther ranges
+    'southern_alps': (-45.0, -42.5, 167.5, 172.0, 400),   # New Zealand
+    'papua':         (-4.6, -3.6, 136.6, 138.6, 400),     # Puncak Jaya
+    'kinabalu':      (5.8, 6.4, 116.2, 116.9, 400),
+    'japan_alps':    (35.0, 37.0, 137.2, 139.2, 400),     # and Fuji
+    'kamchatka':     (55.5, 56.5, 159.8, 161.3, 400),     # Klyuchevskaya
 }
 
 # ---------------------------------------------------------------- the layer file
@@ -93,6 +133,41 @@ def elevation(lat, lon, per):
     b = m[iy + 1][:, ix] * (1 - tx) + m[iy + 1][:, ix + 1] * tx
     return a * (1 - ty) + b * ty
 
+DEM = 'https://copernicus-dem-%dm.s3.eu-central-1.amazonaws.com/%s/%s.tif'
+
+def copernicus(lat0, lat1, lon0, lon1, per):
+    """Each sample is the mean of the ground in its cell, so a sharp summit comes out lower than it is.
+    Where there is no tile (sea, and a few countries) the answer is nan."""
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_origin
+    from rasterio.warp import reproject
+    m, arc, full = (30, 10, 3600) if per > 600 else (90, 30, 1200)
+    k = full
+    while k % 2 == 0 and k / 2 >= per * 3: k //= 2                # no finer than it takes
+    a, b, c, d = int(np.floor(lat0 - .01)), int(np.ceil(lat1 + .01)), int(np.floor(lon0 - .01)), int(np.ceil(lon1 + .01))
+    big = np.full(((b - a) * k, (d - c) * k), np.nan, np.float32)
+    jobs = [(la, lo) for la in range(a, b) for lo in range(c, d)]
+    print('  %d tiles of %d m, read at %d per degree' % (len(jobs), m, k), flush=True)
+    def one(j):
+        la, lo = j
+        n = 'Copernicus_DSM_COG_%d_%s%02d_00_%s%03d_00_DEM' % (arc, 'NS'[la < 0], abs(la), 'EW'[lo < 0], abs(lo))
+        try: s = rasterio.open('/vsicurl/' + DEM % (m, n, n))
+        except rasterio.errors.RasterioIOError as e:
+            if '404' in str(e) or 'does not exist' in str(e): return 0
+            raise                                                 # a tile that is there but would not come
+        with s: big[(b - 1 - la) * k:(b - la) * k, (lo - c) * k:(lo - c + 1) * k] = s.read(1, out_shape=(k, k), resampling=Resampling.average)
+        return 1
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tif', GDAL_HTTP_MAX_RETRY=4):
+        with ThreadPoolExecutor(16) as p: got = sum(p.map(one, jobs))
+    if got < len(jobs): print('  %d of them are not there' % (len(jobs) - got), flush=True)
+    out = np.full((round((lat1 - lat0) * per), round((lon1 - lon0) * per)), np.nan, np.float32)
+    e = .5 / full                                                 # their tiles hang half a sample over to the north west
+    reproject(big, out, src_transform=from_origin(c - e, b + e, 1 / k, 1 / k), dst_transform=from_origin(lon0, lat1, 1 / per, 1 / per),
+              src_crs='EPSG:4326', dst_crs='EPSG:4326', src_nodata=np.nan, dst_nodata=np.nan,
+              resampling=Resampling.average if k >= per * 2 else Resampling.bilinear)
+    return out
+
 # ---------------------------------------------------------------- land cover and water (ESA WorldCover)
 CLS = {0: 0, 10: 1, 20: 2, 30: 3, 40: 4, 50: 5, 60: 6, 70: 7, 80: 8, 90: 9, 95: 10, 100: 11}
 LUT = np.zeros(256, np.uint8)
@@ -147,6 +222,19 @@ def layer(name, lat0, lat1, lon0, lon1, per):
     la, lo = grid(lat0, lat1, lon0, lon1, per)
     c, w = cover(lat0, lat1, lon0, lon1, per)
     write_layer(name, 'h', lat1, lon0, per, flatten(elevation(la, lo, per), w), 0.25)
+    write_layer(name, 'c', lat1, lon0, per, c); write_layer(name, 'w', lat1, lon0, per, w)
+
+def mountain(name, lat0, lat1, lon0, lon1, per):
+    """Like layer(), but rivers here run downhill, so water keeps the height it has (lakes are level already)."""
+    la, lo = grid(lat0, lat1, lon0, lon1, per)
+    c, w = cover(lat0, lat1, lon0, lon1, per)
+    e = copernicus(lat0, lat1, lon0, lon1, per)
+    hole = np.isnan(e)
+    if hole.any(): e[hole] = elevation(la, lo, per)[hole]
+    e[(w > 127) & (e < 1.5)] = 0                                  # the sea
+    e[(w <= 127) & (e < .5) & (e > -5)] = .5                      # but Turfan really is below it
+    print('  highest %.0f m at %.4f %.4f' % (e.max(), la[e.argmax() // e.shape[1]], lo[e.argmax() % e.shape[1]]), flush=True)
+    write_layer(name, 'h', lat1, lon0, per, e, 2.0 if per < 200 else 1.0)
     write_layer(name, 'c', lat1, lon0, per, c); write_layer(name, 'w', lat1, lon0, per, w)
 
 # ---------------------------------------------------------------- the whole world, crude
@@ -292,10 +380,15 @@ if __name__ == '__main__':
     if a[0] == 'all':
         world()
         for n, v in LAYERS.items(): layer(n, *v)
+        for n, v in MOUNTAINS.items(): mountain(n, *v)
         lines(); buildings()
     elif a[0] == 'world': world()
     elif a[0] == 'roads': lines()
     elif a[0] == 'buildings': buildings()
+    elif a[0] == 'mountains':
+        for n, v in MOUNTAINS.items(): mountain(n, *v)
+    elif a[0] == 'mountain' and len(a) == 2: mountain(a[1], *MOUNTAINS[a[1]])
+    elif a[0] == 'mountain' and len(a) == 7: mountain(a[1], *map(float, a[2:7]))
     elif a[0] == 'layer' and len(a) == 2: layer(a[1], *LAYERS[a[1]])
     elif a[0] == 'layer' and len(a) == 7: layer(a[1], *map(float, a[2:7]))
     else: print(__doc__)

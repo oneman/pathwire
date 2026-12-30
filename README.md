@@ -9,7 +9,11 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | | |
 |---|---|
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
+| ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
+| ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
+| ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Standard objects](doc/yard.jpg) | ![A steel ruler](doc/ruler.jpg) |
+| ![Everest, from the south](doc/everest.jpg) | ![K2](doc/k2.jpg) |
 
 ## Run it
 
@@ -35,10 +39,12 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | left drag, right drag | slide the earth, turn round |
 | w a s d or the arrows | glide; hold shift to go faster |
 | q e, r v | turn, tilt |
-| space c | up, down |
+| space c, = - | up, down, in and out |
 | **f** | fly: be somewhere and look out. w goes where you look, drag to look. f again to stop |
 | 1 2 3 4 5 0 | fly to the yard, the shipyard, Williamsburg, Washington, Virginia, the whole earth |
+| o, k | a sheet of letter paper, or of cardstock, where the cursor is |
 | shift + left drag | slide what is selected |
+| [ ], x, y, z | turn it, take it away, another like it, undo |
 | , . n | sun back and on a quarter hour, sun as it is now |
 | m m | measure between two places |
 | click, tab | select |
@@ -71,9 +77,11 @@ Everything is a command. Keys and the mouse only type them for you (`bind` lists
     link shipyard us_capitol "the drive"
     add billboard b1 text="James City County|founded 1634"
     sun 2026-06-21 ; sun 17:30
-    save world/mine.cfg
+    add letter note text="KEEP OFF|THE GRASS"
+    add cardstock yaw=view color=red
+    put note yard_picnic_table
 
-Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
+Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on yaw pitch roll size scale color label text show clear level hide`. `help` lists the commands and `defs` the kinds of thing.
 
 A new kind of thing is a few shapes, and copies of it all change when it does:
 
@@ -81,7 +89,15 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
       box 0 0 0  2ft 2ft 2in concrete
     }
 
-[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things.
+[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`.
+
+## What you place stays
+
+Whatever you add, move, change or delete is still so the next time, without saving. It is written a moment after each change, beside the world it was done to: `world/virginia.cfg` is never touched, and what you did to it is in `world/virginia.placed.cfg`, as commands. A newer `virginia.cfg` keeps your things.
+
+Things you put down with the cursor rest on what is under it: a table, a roof, another sheet. `on=` says which. Take the table away and the paper is on the ground.
+
+`revert` goes back to the world as it came. Neither that nor `clear` throws away what was placed: it is moved to a file with the date in its name, and `load` brings it back. `save world/mine.cfg` writes everything to one file, to give to someone or to start from. With two windows on one world, only the first one keeps things. `--shot` and `--batch` only keep what they are told to, with `keep`.
 
 ## How exact
 
@@ -91,18 +107,21 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
 
 ## How rough
 
-* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 10 m in the yard itself. The rest of the world is crude.
+* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 10 m in the yard itself. The rest of the world is crude, about 9 km.
+* On the far side, samples are about 1 km apart from the Hindu Kush to Sichuan, 250 m along the Himalaya, Karakoram, Pamir and Tian Shan and in New Zealand's Southern Alps, Papua, Borneo, Japan and Kamchatka, and 65 m round 25 famous summits: `goto everest 25km 0 70`, `goto k2 14km 20 72`, `goto aoraki`.
+* Those heights are radar, which runs low on sharp summits: usually 40 to 250 m under the published height (Everest is 8729 m here, not 8849). Namcha Barwa is the worst, with the ground at its summit about 1500 m too low. `info everest` has the published height.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 
-To sharpen a place, bake another box of it: see `tools/bake.py`. Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
+To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mountain` where the ground is steep). Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
 
 ## Where things are
 
     src/pw.h      every struct
     src/units.c   exact lengths          src/geo.c     the spheroid and the sun
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
+    src/touch.c   what lies on what      src/keep.c    what you place stays
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
     src/trees.c   where trees stand      src/con.c     console and labels

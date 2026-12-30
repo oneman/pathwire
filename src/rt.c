@@ -393,6 +393,11 @@ static void part_mesh(const Part *p, const Ent *e, int k)
       if (v == 0) tri(p, q[0], q[2], q[3], I | 6); else if (v == n - 1) tri(p, q[0], q[1], q[2], I | 6); else quad(p, q[0], q[1], q[2], q[3], I | 6);
     }
     break; }
+  case P_LOFT:
+    for (j = 0; j < p->n; j++) { const double *a = p->poly + 2 * j, *c = p->poly + 2 * ((j + 1) % p->n), *g = p->top + 2 * ((j + 1) % p->n), *q = p->top + 2 * j; quad(p, v3(a[0], a[1], 0), v3(c[0], c[1], 0), v3(g[0], g[1], h), v3(q[0], q[1], h), I | 2); }
+    for (j = 0; j < p->ntri; j++) { const double *a = p->poly + 2 * p->tri[3*j], *c = p->poly + 2 * p->tri[3*j+1], *g = p->poly + 2 * p->tri[3*j+2]; tri(p, v3(g[0], g[1], 0), v3(c[0], c[1], 0), v3(a[0], a[1], 0), I | 4); }
+    for (j = 0; j < p->ntop; j++) { const double *a = p->top + 2 * p->ttri[3*j], *c = p->top + 2 * p->ttri[3*j+1], *g = p->top + 2 * p->ttri[3*j+2]; tri(p, v3(a[0], a[1], h), v3(c[0], c[1], h), v3(g[0], g[1], h), I | 5); }
+    break;
   case P_PRISM:
     for (j = 0; j < p->n; j++) { const double *a = p->poly + 2 * j, *c = p->poly + 2 * ((j + 1) % p->n); quad(p, v3(a[0], a[1], 0), v3(c[0], c[1], 0), v3(c[0], c[1], h), v3(a[0], a[1], h), I | 2); }
     for (j = 0; j < p->ntri; j++) { const double *a = p->poly + 2 * p->tri[3*j], *c = p->poly + 2 * p->tri[3*j+1], *g = p->poly + 2 * p->tri[3*j+2]; tri(p, v3(a[0], a[1], h), v3(c[0], c[1], h), v3(g[0], g[1], h), I | 5); tri(p, v3(g[0], g[1], 0), v3(c[0], c[1], 0), v3(a[0], a[1], 0), I | 4); }
@@ -405,7 +410,7 @@ static uint64_t def_key(const Def *d, const Ent *e)                          /* 
   uint64_t h = 1469598103934665603ull; int k;
   for (k = 0; k < d->npart; k++) {
     const Part *p = &d->part[k]; h = mash(h, &p->kind, 3 * sizeof(int)); h = mash(h, &p->color, 8); h = mash(h, p->p, sizeof p->p); h = mash(h, p->s, sizeof p->s); h = mash(h, p->t, sizeof p->t); h = mash(h, &p->bx, 3 * sizeof(V3)); h = mash(h, &p->axis, 1);
-    if (p->n) h = mash(h, p->poly, p->n * 2 * sizeof(double));
+    if (p->n) h = mash(h, p->poly, p->n * (p->top ? 4 : 2) * sizeof(double));
     if (p->kind == P_BOARD) { int c, r; double w; const char *t; board_fit(p, e, &w, &c, &r, &t); h = mash(h, t, strlen(t) + 1); h = mash(h, &w, sizeof w); }
   }
   return h;

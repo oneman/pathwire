@@ -18,7 +18,7 @@ extern double grid_lat, grid_lon;
 double world_time, time_scale = 0, sun_az = 180, sun_el = 45; int sun_fixed;
 int quit, dirty = 1; double mouse_x, mouse_y; int win_w = 1280, win_h = 720;
 static char world_file[512] = "world/mine.cfg", root[512] = ".";
-static Def *making; static char *making_src; static int reading_std, quiet, depth;
+static Def *making; static char *making_src; static int reading_std, quiet, depth, wiped;
 
 Var vars[] = {
   { "grid", 0, 0, 2, "lines on the ground: 0 none, 1 degrees, 2 metres from where you were when you turned it on" },
@@ -71,6 +71,7 @@ static int degrees(const char *s, char *out, size_t n)
 static int keyed(Ent *e, const char *k, const char *v)
 {
   char b[128]; int la = !strcmp(k, "lat");
+  if (!strcmp(k, "yaw") && !strcmp(v, "view")) { snprintf(b, sizeof b, "%.10g", cam.az); v = b; }       /* square to whoever is looking */
   if ((la || !strcmp(k, "lon")) && *v) { if (!degrees(v, b, sizeof b) || fabs(atof(b)) > (la ? 90 : 360)) { con_print("%s is no %situde", v, la ? "lat" : "long"); return 0; } v = b; }
   if (e) ent_put(e, k, v);
   return 1;
@@ -89,7 +90,7 @@ static int place(const char *s, double *la, double *lo, double *alt)
   return 1;
 }
 
-static void mp_text(const mpf_t v, int places, char *out, size_t n)          /* decimals, no trailing zeros */
+void mp_text(const mpf_t v, int places, char *out, size_t n)          /* decimals, no trailing zeros */
 {
   size_t l; gmp_snprintf(out, n, "%.*Ff", places, v); l = strlen(out);
   if (strchr(out, '.')) { while (l && out[l - 1] == '0') out[--l] = 0; if (l && out[l - 1] == '.') out[--l] = 0; }
@@ -104,34 +105,36 @@ static void here(char *la, char *lo, size_t n)
 }
 
 /* ------------------------------------------------------------------ saving, and undo, which is the same thing */
-static void put(FILE *f, const char *s)
+void word_write(FILE *f, const char *s)
 {
-  int q = !*s || strpbrk(s, " \t\"") || strstr(s, "//");
+  int q = !*s || strpbrk(s, " \t\";") || strstr(s, "//");
   if (!q) { fputs(s, f); return; }
   fputc('"', f); for (; *s; s++) { if (*s == '"') fputc('\\', f); fputc(*s, f); } fputc('"', f);
 }
+void ent_write(FILE *f, const Ent *e)
+{
+  int k; fprintf(f, "add %s ", defs[e->def].name); word_write(f, e->name);
+  for (k = 0; k < e->nkv; k++) { fprintf(f, " %s=", e->kv[k].k); word_write(f, e->kv[k].v); }
+  fputc('\n', f);
+}
 void world_text(char **out, size_t *n)
 {
-  FILE *f = open_memstream(out, n); int i, k;
+  FILE *f = open_memstream(out, n); int i;
   for (i = 0; i < ndefs; i++) if (!defs[i].std && defs[i].src) fputs(defs[i].src, f);
-  for (i = 0; i < nents; i++) {
-    const Ent *e = &ents[i]; fprintf(f, "add %s ", defs[e->def].name); put(f, e->name);
-    for (k = 0; k < e->nkv; k++) { fprintf(f, " %s=", e->kv[k].k); put(f, e->kv[k].v); }
-    fputc('\n', f);
-  }
+  for (i = 0; i < nents; i++) ent_write(f, &ents[i]);
   fclose(f);
 }
 #define NUNDO 64
-static char *undo_[NUNDO]; static int undo_n;
+static struct { char *t; Base *of; } undo_[NUNDO]; static int undo_n;         /* and which world it was */
 static void remember(void)
 {
   char *t; size_t n; if (depth || quiet) return;
   world_text(&t, &n);
-  if (undo_n && !strcmp(undo_[undo_n - 1], t)) { free(t); return; }
-  if (undo_n == NUNDO) { free(undo_[0]); memmove(undo_, undo_ + 1, (NUNDO - 1) * sizeof *undo_); undo_n--; }
-  undo_[undo_n++] = t;
+  if (undo_n && !strcmp(undo_[undo_n - 1].t, t)) { free(t); return; }
+  if (undo_n == NUNDO) { free(undo_[0].t); memmove(undo_, undo_ + 1, (NUNDO - 1) * sizeof *undo_); undo_n--; }
+  undo_[undo_n].t = t; undo_[undo_n++].of = keep_which();
 }
-static void changed(void) { ents_version++; dirty = 1; if (!depth) ents_work_out(); }
+static void changed(void) { ents_version++; dirty = 1; if (!depth) { ents_work_out(); keep_later(); } }
 
 static void run_text(const char *t)
 {
@@ -161,23 +164,23 @@ CMD(add)
 {
   Ent *e; int i, k = 2, n; char la[80], lo[80]; const char *name = NULL;
   NEED(2, "add DEF [NAME] [key=value ...]    (defs lists what there is)")
-  if (def_find(argv[1]) < 0) { con_print("nothing is defined as %s (try: defs)", argv[1]); return; }
-  if (argc > 2 && !strchr(argv[2], '=')) { name = argv[2]; k = 3; if (ent_find(name) >= 0) { con_print("there is already a %s", name); return; } }
+  if (def_find(argv[1]) < 0) { keep_orphan(argc, argv); con_print("nothing is defined as %s (try: defs)", argv[1]); return; }
+  if (argc > 2 && !strchr(argv[2], '=')) { name = argv[2]; k = 3; if (ent_find(name) >= 0) { con_print("there is already a %s", name); if (!keep_reading) return; name = NULL; } }      /* the world got one of that name since: ours stays, under another */
   for (n = k; n < argc; n++) { char *v = strchr(argv[n], '='); int ok = 1; if (v) { *v = 0; ok = keyed(NULL, argv[n], v + 1); *v = '='; } if (!ok) return; }
   remember(); i = ent_new(argv[1], name); e = &ents[i];
   for (n = k; n < argc; n++) { char *v = strchr(argv[n], '='); if (v) { *v = 0; keyed(e, argv[n], v + 1); *v = '='; } else con_print("not key=value: %s", argv[n]); }
-  if (strcmp(argv[1], "link")) { here(la, lo, sizeof la); if (!ent_get(e, "lat")) ent_put(e, "lat", la); if (!ent_get(e, "lon")) ent_put(e, "lon", lo); }
-  if (!depth) { sel = i; con_print("added %s", e->name); }
+  if (strcmp(argv[1], "link")) { int at = ent_get(e, "lat") || ent_get(e, "lon") || ent_get(e, "on"); here(la, lo, sizeof la); if (!ent_get(e, "lat")) ent_put(e, "lat", la); if (!ent_get(e, "lon")) ent_put(e, "lon", lo); if (!at && !depth) lay(e); }
   changed();
+  if (!depth) { const char *on = ent_get(&ents[i], "on"); int tiny = view.w && defs[ents[i].def].npart && ents[i].r * view.fy < 4 * vlen(vadd(fix_sub(&ents[i].fix, &view.eye), ents[i].mid)); sel = i; con_print("added %s%s%s%s", ents[i].name, on ? " on " : "", on ? on : "", tiny ? ", too small to see from here (enter goes to it)" : ""); }
 }
-CMD(del) { int i = argc > 1 ? which(argv[1]) : which("."); if (i < 0) return; remember(); con_print("deleted %s", ents[i].name); ent_del(i); changed(); }
+CMD(del) { int i; if (keep_reading && argc > 1 && ent_find(argv[1]) < 0) return; i = argc > 1 ? which(argv[1]) : which("."); if (i < 0) return; remember(); if (!depth) con_print("deleted %s", ents[i].name); ent_del(i); changed(); }
 CMD(copy)
 {
   int i, j, k; char la[80], lo[80]; i = which(argc > 1 ? argv[1] : "."); if (i < 0) return;
   if (argc > 2 && !strchr(argv[2], '=') && ent_find(argv[2]) >= 0) { con_print("there is already a %s", argv[2]); return; }
   remember(); j = ent_new(defs[ents[i].def].name, argc > 2 && !strchr(argv[2], '=') ? argv[2] : NULL);
   for (k = 0; k < ents[i].nkv; k++) ent_put(&ents[j], ents[i].kv[k].k, ents[i].kv[k].v);
-  here(la, lo, sizeof la); ent_put(&ents[j], "lat", la); ent_put(&ents[j], "lon", lo);
+  here(la, lo, sizeof la); ent_put(&ents[j], "lat", la); ent_put(&ents[j], "lon", lo); if (!depth) lay(&ents[j]);
   for (k = 2; k < argc; k++) { char *v = strchr(argv[k], '='); if (v) { *v = 0; keyed(&ents[j], argv[k], v + 1); *v = '='; } }
   sel = j; con_print("copied %s to %s", ents[i].name, ents[j].name); changed();
 }
@@ -216,10 +219,19 @@ CMD(move)
   if (argc > 4) { snprintf(b, sizeof b, "%.12gm", len_d(ent_get(&ents[i], "alt"), 0) + len_d(argv[4], 0)); ent_put(&ents[i], "alt", b); }
   changed();
 }
-CMD(put) { int i; double la, lo; char b[64]; NEED(3, "put NAME LAT,LON|OTHER") if ((i = which(argv[1])) < 0) return; if (!place(argv[2], &la, &lo, NULL)) { con_print("where is %s?", argv[2]); return; } remember();
-  { char *c = strchr(argv[2], ','); int j = ent_find(argv[2]); if (c && j < 0) { *c = 0; keyed(&ents[i], "lat", argv[2]); keyed(&ents[i], "lon", c + 1); }     /* every digit as given */
+CMD(put) { int i; double la, lo; char b[64]; NEED(3, "put NAME LAT,LON|OTHER      onto the ground there, or on top of OTHER") if ((i = which(argv[1])) < 0) return; if (!place(argv[2], &la, &lo, NULL)) { con_print("where is %s?", argv[2]); return; } remember();
+  { char *c = strchr(argv[2], ','); int j = ent_find(argv[2]); if (!strcmp(argv[2], ".")) j = sel; ent_put(&ents[i], "on", j >= 0 && j != i && defs[ents[j].def].npart ? ents[j].name : NULL); if (c && j < 0) { *c = 0; keyed(&ents[i], "lat", argv[2]); keyed(&ents[i], "lon", c + 1); }     /* every digit as given */
+    else if (j >= 0) { char m[80]; mp_text(ents[j].geo.lat, 24, m, sizeof m); ent_put(&ents[i], "lat", m); mp_text(ents[j].geo.lon, 24, m, sizeof m); ent_put(&ents[i], "lon", m); }
     else { snprintf(b, sizeof b, "%.16g", la); ent_put(&ents[i], "lat", b); snprintf(b, sizeof b, "%.16g", lo); ent_put(&ents[i], "lon", b); } }
   changed(); }
+/* what shift and a drag send. more: this is the same drag going on, so one undo takes all of it back */
+CMD(slide)
+{
+  int i, more = argc > 6 && !strcmp(argv[6], "more"); NEED(6, "slide NAME X0 Y0 X1 Y1      as far as the cursor went from one pixel to the other, onto whatever is under it") if ((i = which(argv[1])) < 0) return;
+  if (ents[i].link) return;
+  if (!more) remember();
+  if (slide(i, atof(argv[2]), atof(argv[3]), atof(argv[4]), atof(argv[5]))) changed();
+}
 CMD(turn) { int i; char b[32]; NEED(3, "turn NAME DEGREES     clockwise") if ((i = which(argv[1])) < 0) return; remember(); snprintf(b, sizeof b, "%.10g", fmod(ents[i].yaw + atof(argv[2]) + 720, 360)); ent_put(&ents[i], "yaw", b); changed(); }
 /* array NAME COUNT EAST NORTH: a row of copies */
 CMD(array)
@@ -472,13 +484,26 @@ CMD(save)
   world_text(&t, &n); if (!(f = fopen(p, "wb"))) { con_print("cannot write %s", p); free(t); return; }
   fprintf(f, "// a pathwire world: the commands that make it. Load it with: ./pathwire %s\nclear\n", to); fwrite(t, 1, n, f);
   { char la[80], lo[80]; mp_text(cam.at.lat, 16, la, sizeof la); mp_text(cam.at.lon, 16, lo, sizeof lo); fprintf(f, "goto %s %s %.6gm %.4g %.4g\n", la, lo, cam.dist, cam.az, cam.tilt); }
-  k = ferror(f); if (fclose(f) || k) con_print("could not finish writing %s", p); else con_print("saved %d things to %s", nents, p);
+  k = ferror(f); if (fclose(f) || k) con_print("could not finish writing %s", p); else { con_print("saved %d things to %s", nents, p); keep_saved(p); }
   free(t);
 }
-CMD(load) { NEED(2, "load FILE") if (!depth) remember(); if (!cmd_file(argv[1])) { con_print("cannot read %s", argv[1]); return; } if (strcmp(argv[1], "world/standard.cfg")) snprintf(world_file, sizeof world_file, "%s", !strcmp(argv[1], "world/virginia.cfg") ? "world/mine.cfg" : argv[1]); dirty = 1; }
 CMD(standard) { (void)argc; (void)argv; reading_std = 1; if (!cmd_file("world/standard.cfg")) con_print("world/standard.cfg is missing"); reading_std = 0; }
-CMD(clear) { (void)argc; (void)argv; if (nents) remember(); ents_clear(); changed(); }
-CMD(undo) { char *t; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; } t = undo_[--undo_n]; quiet++; ents_clear(); run_text(t); quiet--; free(t); ents_work_out(); dirty = 1; con_print("undone"); }
+CMD(load)
+{
+  NEED(2, "load FILE") if (!strcmp(argv[1], "world/standard.cfg")) { c_standard(argc, argv); return; }
+  if (!depth) { keep_now(0); if (nents) remember(); wiped = 0; }
+  if (!cmd_file(argv[1])) { con_print("cannot read %s", argv[1]); return; }
+  snprintf(world_file, sizeof world_file, "%s", !strcmp(argv[1], "world/virginia.cfg") ? "world/mine.cfg" : argv[1]); dirty = 1;
+  if (!depth) { if (wiped) keep_open(argv[1]); else changed(); }             /* a file that does not begin with clear is more things for this world */
+}
+CMD(keep) { int n = keep_now(1); (void)argc; (void)argv; if (n >= 0) con_print("kept: %d thing%s placed in %s", n, n == 1 ? "" : "s", keep_name()); }
+CMD(revert)
+{
+  char b[600]; (void)argc; (void)argv; if (!keep_name()) { con_print("this world has no file to go back to"); return; }
+  snprintf(b, sizeof b, "load \"%s\"", keep_name()); keep_now(0); keep_aside(); cmd(b);
+}
+CMD(clear) { (void)argc; (void)argv; wiped = 1; if (!depth) keep_clear(); if (nents) remember(); ents_clear(); changed(); }
+CMD(undo) { char *t; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; } t = undo_[--undo_n].t; keep_use(undo_[undo_n].of); quiet++; ents_clear(); run_text(t); quiet--; free(t); ents_work_out(); dirty = 1; con_print("undone"); }
 CMD(shot);
 CMD(echo) { char b[1000] = ""; int i; for (i = 1; i < argc; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", i > 1 ? " " : "", argv[i]); con_print("%s", b); }
 CMD(time)
@@ -520,19 +545,21 @@ CMD(bind)
   if (!b) { if (nbind == 160) return; b = &binds[nbind++]; memset(b, 0, sizeof *b); snprintf(b->key, sizeof b->key, "%s", argv[1]); }
   free(b->line); b->line = strdup(line);
 }
+CMD(exec) { NEED(2, "exec FILE     do the commands in it, on top of what is here") if (!depth) remember(); if (!cmd_file(argv[1])) con_print("cannot read %s", argv[1]); dirty = 1; }
 /* +forward while the key is down, -forward when it is let go, as in quake */
 static const char *const HELD[] = { "forward", "back", "left", "right", "turnleft", "turnright", "tiltup", "tiltdown", "in", "out", "rise", "sink" };
 static double held[12];
 CMD(help);
 static const struct { const char *n; void (*f)(int, char **); const char *about; } CMDS[] = {
   { "add", c_add, "DEF [NAME] [key=value ...]   put one where the cursor is, or at lat= lon=" }, { "del", c_del, "[NAME]" }, { "copy", c_copy, "[NAME [NEW] [key=value ...]]   another like it, at the cursor" },
-  { "set", c_set, "NAME key value   or   VARIABLE number   or nothing, to list the variables" }, { "move", c_move, "NAME EAST NORTH [UP]" }, { "put", c_put, "NAME LAT,LON" }, { "turn", c_turn, "NAME DEGREES" },
+  { "set", c_set, "NAME key value   or   VARIABLE number   or nothing, to list the variables" }, { "move", c_move, "NAME EAST NORTH [UP]" }, { "put", c_put, "NAME LAT,LON | OTHER   there, or on top of OTHER" }, { "slide", c_slide, "NAME X0 Y0 X1 Y1   what shift and a drag do" }, { "turn", c_turn, "NAME DEGREES" },
   { "array", c_array, "NAME COUNT X Y   a row of copies" }, { "link", c_link, "A B [TEXT]   join two things and say how far" }, { "mark", c_mark, "twice: measure between two places" }, { "dist", c_dist, "A B" },
-  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
+  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism loft board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
+  { "exec", c_exec, "FILE   do the commands in it" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
   { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
-  { "save", c_save, "[FILE]" }, { "load", c_load, "FILE" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
+  { "save", c_save, "[FILE]   the whole world in one file" }, { "load", c_load, "FILE" }, { "keep", c_keep, "write down what was placed; the window does it by itself" }, { "revert", c_revert, "the world as it came, without what was placed" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
 };
 #define NCMD (int)(sizeof CMDS / sizeof *CMDS)
@@ -559,7 +586,7 @@ void cmdf(const char *fmt, ...) { char b[1024]; va_list a; va_start(a, fmt); vsn
 void cmd(const char *line)
 {
   char *b = strdup(line), *argv[MAXARG + 1]; int argc, i;
-  { char *s = b; int q = 0; for (; *s; s++) { if (*s == '"') q = !q; if ((*s == ';' && !q) || *s == '\n') { *s = 0; cmd(b); cmd(line + (s - b) + 1); free(b); return; } } }
+  { char *s = b; int q = 0; for (; *s; s++) { if (*s == '\\' && s[1] == '"') { s++; continue; } if (*s == '"') q = !q; if ((*s == ';' && !q) || *s == '\n') { *s = 0; cmd(b); cmd(line + (s - b) + 1); free(b); return; } } }
   argc = split(b, argv); if (!argc) { free(b); return; }
   if (making && strcmp(argv[0], "def")) { def_line(argc, argv, line); free(b); return; }
   if (*argv[0] == '+' || *argv[0] == '-') { for (i = 0; i < 12; i++) if (!strcmp(argv[0] + 1, HELD[i])) { held[i] = *argv[0] == '+'; free(b); return; } }
@@ -581,7 +608,7 @@ void cmd_let_go(double since) { if (gliding() && since < .06 && hypot(owe.cr, ow
 void cmd_frame(double dt)
 {
   double sp = VAR(V_SPEED) * (boost ? 4 : 1), G = VAR(V_GLIDE), s = win_h * 1.1, k, want[6]; int i;
-  if (!live) return;
+  keep_tick(); if (!live) return;
   want[0] = (held[3] - held[2]) * s * sp; want[1] = (held[0] - held[1]) * s * sp;
   want[2] = (held[5] - held[4]) * 75.; want[3] = (held[6] - held[7]) * 50.; want[4] = (held[8] - held[9] + held[11] - held[10]) * 1.9 * sp;
   if (fl.on) { for (i = 0; i < 5; i++) if (want[i]) break; if (i < 5) fl.on = 0; else fly_on(dt); }
@@ -622,7 +649,7 @@ int cmd_complete(const char *s, char *out, size_t n)
 void cmd_start(void)
 {
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
-    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "x del", "y copy",
+    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select" };
   size_t i; const char *r = getenv("PATHWIRE");
   if (r) snprintf(root, sizeof root, "%s", r);
