@@ -98,7 +98,8 @@ void   block_triangulate(Block *b);
 typedef struct { double lat, lon; float h, r, turn; int kind; } Tree;
 void   trees_start(void);
 int    trees_in(double lat0, double lon0, double dla, double dlo, Tree **out);
-double canopy(double la, double lo, double res, const float *seg, int n, double clat, double clon);
+double canopy(double la, double lo, double res);
+void clearings(const float *seg, int n, double mx, double my, int m, unsigned char *clear);
 int    tree_mesh(int kind, float (**v)[3], uint32_t **info);
 
 /* ---- ent.c: what is on it ---- */

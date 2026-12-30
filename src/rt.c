@@ -226,12 +226,13 @@ static void pick_layers(int kind, double la0, double lo0, double la1, double lo1
 
 static void patch_build(Patch *p)
 {
-  int i, j, k; double res = p->my / M, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
+  int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
   p->nseg = g->nseg = ground_lines(p->lat0, p->lon0, p->dla, p->dlo, &p->seg, &p->cell); g->roof = VAR(V_TREES) && p->lev < TREELEV;
+  if (g->roof) clearings(p->seg, p->nseg, p->mx, p->my, M, clear);
   p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
   for (j = 0; j <= M; j++) {
     double la = p->lat0 + p->dla * j / M, s = sin(la * RAD), c = cos(la * RAD), n = WGS_A / sqrt(1 - WGS_E2 * s * s);
-    for (i = 0; i <= M; i++) { double lo = p->lon0 + p->dlo * i / M, h = ground(la, lo, res) + (g->roof ? canopy(la, lo, res, p->seg, p->nseg, clat, clon) : 0); V3 q = vsub(v3((n + h) * c * cl[i], (n + h) * c * sl[i], (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001); }
+    for (i = 0; i <= M; i++) { double lo = p->lon0 + p->dlo * i / M, h = ground(la, lo, res) + (g->roof && !clear[j * (M + 1) + i] ? canopy(la, lo, res) : 0); V3 q = vsub(v3((n + h) * c * cl[i], (n + h) * c * sl[i], (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001); }
   }
   p->skirt = fmin((hhi - hlo) * .15 + p->my * .001, p->my * .2); if (g->roof) p->skirt = fmax(p->skirt, 28 * clampd((160 - res) / 80, 0, 1)); up = enu_at(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2).u; d = vmul(up, -p->skirt); p->rmax += p->skirt;
   for (i = 0; i < 4 * M; i++) { int e = i / M, x = i % M, at = e == 0 ? x : e == 1 ? x * (M + 1) + M : e == 2 ? M * (M + 1) + M - x : (M - x) * (M + 1); float *f = p->v[(M + 1) * (M + 1) + i]; const float *q = p->v[at]; f[0] = q[0] + d.x; f[1] = q[1] + d.y; f[2] = q[2] + d.z; }

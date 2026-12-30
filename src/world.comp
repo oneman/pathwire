@@ -271,7 +271,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     q -= 2 * M * M; int e = q >> 1; float x = (float(e % M) + ((q & 1) == 0 ? b.z : b.x + b.z * 0. + 0.)) / float(M); if ((q & 1) != 0) x = (float(e % M) + b.x + b.z) / float(M); e /= M;
     uv = e == 0 ? vec2(x, 0) : e == 1 ? vec2(1, x) : e == 2 ? vec2(1. - x, 1) : vec2(0, 1. - x);
   }
-  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; int64_t IX = fix_(X), IY = fix_(Y); float wt, glow = 0., fp; int cls; vec3 gn = vec3(0);
+  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; int64_t IX = fix_(X), IY = fix_(Y); float wt, glow = 0., fp, over_ = 0.; int cls; vec3 gn = vec3(0);
   s.up = normalize(mix(mix(p.up[0], p.up[1], uv.x), mix(p.up[2], p.up[3], uv.x), uv.y)); s.lift = p.my / float(M) * .05 + s.fp * .5; s.id = 1;
   fp = s.fp * (.6 + .4 / max(-dot(d, s.up), .15)); s.alt = 0.;
   wt = p.wet < 2. ? p.wet : sample_(p.wl, la, lo, fp, false); vec3 east = normalize(vec3(-s.up.y, s.up.x, 1e-9)), north = cross(s.up, east);
@@ -288,9 +288,10 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   s.alb = lin(COVER[clamp(cls, 0, 11)]);
   if (p.roof != 0 && fp < 40.) {                                    // the side of a wood is wood, whatever the map says of the ground it stands on
     ivec2 c = ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
-    if (cls != 1) {                                                 // so is all that stands clear of the ground
+    {                                                               // so is all that stands clear of the ground
       float z = dot(s.p, F.eyen), off_ = F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true);
-      if (dot(gn, s.n) < .9 || (dot(s.p, s.p) < 2.5e9 && off_ > 2.5 + p.my / float(M) * .03)) { cls = 1; s.alb = lin(COVER[1]); }
+      bool high = dot(s.p, s.p) < 2.5e9 && off_ > 2.5 + p.my / float(M) * .03; if (high) over_ = clamp((9. - fp) / 4., 0., 1.);      // trees hide the road under them, until you are too high to tell
+      if (cls != 1 && (high || dot(gn, s.n) < .9)) { cls = 1; s.alb = lin(COVER[1]); }
     }
   }
   if (cls == 1 && p.roof == 0) s.alb = mix(vec3(.060, .045, .027), s.alb, .25 + .5 * vnoise(IX, IY, 1. / 9.0));      // under the trees: old leaves
@@ -321,7 +322,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
       q = in_ - 1e5 * (2. * g.cls + g.ramp); if (q <= key.y) continue;
       if (q > key.x) { top.y = top.x; key.y = key.x; off.y = off.x; run.y = run.x; top.x = id; key.x = q; off.x = dd; run.x = g.s0 + t * g.len; } else { top.y = id; key.y = q; off.y = dd; run.y = g.s0 + t * g.len; }
     }
-    for (int j = 1; j >= 0; j--) if (top[j] >= 0) { Seg g = SS.v[top[j]]; float a; vec3 r = line_color(g, off[j], run[j], fp, a); s.alb = mix(s.alb, r, a); s.id = 3 + int(g.cls); if (g.cls == 6.) { s.f0 = vec3(.02 * a); s.rough = .1; } if (fp < 2. && g.cls < 6.) s.n = normalize(mix(s.n, s.up, .6 * a)); }
+    for (int j = 1; j >= 0; j--) if (top[j] >= 0) { Seg g = SS.v[top[j]]; float a; vec3 r = line_color(g, off[j], run[j], fp, a); a *= 1. - over_; s.alb = mix(s.alb, r, a); s.id = 3 + int(g.cls); if (g.cls == 6.) { s.f0 = vec3(.02 * a); s.rough = .1; } if (fp < 2. && g.cls < 6.) s.n = normalize(mix(s.n, s.up, .6 * a)); }
   }
   if (F.grid > 0.) {
     float g; if (F.grid == 1.) g = max(grid_line(la, fp / 111000.), grid_line(lo, fp / max(float(p.mx / p.dlo), 1.)));

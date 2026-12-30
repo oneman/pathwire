@@ -58,15 +58,22 @@ int trees_in(double lat0, double lon0, double dla, double dlo, Tree **out)
   for (j = j0; j <= j1; j++) for (i = i0; i <= i1; i++) if (tree_at(i, j, kx, &t, seg, ns, lat0 + dla / 2, lon0 + dlo / 2) && t.lat >= lat0 && t.lat < lat0 + dla && t.lon >= lon0 && t.lon < lon0 + dlo) { if (n == cap) *out = realloc(*out, (cap = cap ? 2 * cap : 64) * sizeof **out); (*out)[n++] = t; }
   free(seg); free(cell); return n;
 }
-/* how high the tops of the trees are over a place, for ground whose points are res apart */
-double canopy(double la, double lo, double res, const float *seg, int n, double clat, double clon)
+/* how high the tops of the trees are over a place, for ground whose points are res apart (9 m or more) */
+double canopy(double la, double lo, double res)
 {
-  double fade = clampd((160 - res) / 80, 0, 1), top = 0, kx; int64_t i, j, a, b; int c; Tree t; if (fade <= 0) return 0;
-  c = cover_at(la, lo, res);
-  if (res > 9) { if (c != C_TREE && c != C_MANGROVE) return 0; if (res < 60 && near_block(la, lo, 5)) return 0; return fade * (13 + 5 * (noise2(lo * 88000 / 23, la * 111000 / 23) - .5) + 6 * (h2((int64_t)floor(la * 1e6), (int64_t)floor(lo * 1e6), 9) - .5)); }
-  kx = band(la); a = floor(lo * kx / GAP); b = floor(la * 111000 / GAP);
-  for (j = b - 1; j <= b + 1; j++) for (i = a - 1; i <= a + 1; i++) if (tree_at(i, j, kx, &t, seg, n, clat, clon)) { double x = (t.lon - lo) * kx, y = (t.lat - la) * 111000, R = t.r * 1.15 + res * .25, d = (x * x + y * y) / (R * R); if (d < 1) top = fmax(top, t.h * (t.kind > 2 ? 1 - .5 * d : .55 + .45 * sqrt(1 - d))); }
-  return top;
+  double fade = clampd((160 - res) / 80, 0, 1); int c; if (fade <= 0) return 0;
+  c = cover_at(la, lo, res); if ((c != C_TREE && c != C_MANGROVE) || (res < 60 && near_block(la, lo, 5))) return 0;
+  return fade * (13 + 5 * (noise2(lo * 88000 / 23, la * 111000 / 23) - .5) + 6 * (h2((int64_t)floor(la * 1e6), (int64_t)floor(lo * 1e6), 9) - .5));
+}
+/* which points of a grid of (m + 1) x (m + 1) over mx x my metres have to be clear of trees for a road to lie on the ground */
+void clearings(const float *seg, int n, double mx, double my, int m, unsigned char *clear)
+{
+  double gx = mx / m, gy = my / m; int k, i, j; memset(clear, 0, (m + 1) * (m + 1));
+  for (k = 0; k < n; k++) {
+    const float *s = seg + 12 * k; double w = fmax(s[6], s[7]) + 1.42 * fmax(gx, gy); if (s[8] > 3 && !(s[8] < 6 && gy < 12)) continue;
+    { int i0 = floor((fmin(s[0], s[2]) - w + mx / 2) / gx), i1 = ceil((fmax(s[0], s[2]) + w + mx / 2) / gx), j0 = floor((fmin(s[1], s[3]) - w + my / 2) / gy), j1 = ceil((fmax(s[1], s[3]) + w + my / 2) / gy);
+      for (j = j0 < 0 ? 0 : j0; j <= j1 && j <= m; j++) for (i = i0 < 0 ? 0 : i0; i <= i1 && i <= m; i++) if (seg_d2(i * gx - mx / 2, j * gy - my / 2, s[0], s[1], s[2], s[3]) < w * w) clear[j * (m + 1) + i] = 1; }
+  }
 }
 
 /* ---- one tree, a metre high: a trunk, and leaves as a few hundred small flat pieces ---- */
