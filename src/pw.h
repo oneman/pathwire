@@ -94,6 +94,13 @@ float  noise2(double x, double y);                     /* 0..1, smooth, one bump
 void   blocks_settle(void);                            /* put each building on the ground */
 void   block_triangulate(Block *b);
 
+/* ---- trees.c ---- */
+typedef struct { double lat, lon; float h, r, turn; int kind; } Tree;
+void   trees_start(void);
+int    trees_in(double lat0, double lon0, double dla, double dlo, Tree **out);
+double canopy(double la, double lo, double res, const float *seg, int n, double clat, double clon);
+int    tree_mesh(int kind, float (**v)[3], uint32_t **info);
+
 /* ---- ent.c: what is on it ---- */
 enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD };
 enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
@@ -183,7 +190,7 @@ extern int *over_lo, *over_hi;                           /* what has been writte
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];

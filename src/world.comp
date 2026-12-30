@@ -22,7 +22,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer F32 { float v[]; };
 struct Layer { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; };
-struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell; int nseg, pad; };
+struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; };
 struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w; int pad; };
 struct Ent { uint64_t verts, tris; vec3 sc, color; int part0, hascolor; float alt, seed; };
 struct Cell { uint64_t verts, tris; };
@@ -35,7 +35,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Cel
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Blocks { Block v[]; };
 
 layout(binding = 0, scalar) uniform FB {
-  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over;
+  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees;
   double grid_lat, grid_lon, grid_ky, grid_kx;
   vec3 r, u, f, pr, pu, pf, deye;             // this frame's axes and the last one's; how far the eye has come
   vec4 k, pk;                                  // fx fy cx cy
@@ -173,7 +173,7 @@ int cover_at(int ids[4], double la, double lo, float res) {
 }
 
 // ------------------------------------------------------------------ rays
-struct Hit { float t; int kind, id, prim; vec2 b; mat4x3 m; };          // kind 0 nothing, 1 ground, 2 object, 3 buildings
+struct Hit { float t; int kind, id, prim; vec2 b; mat4x3 m; };          // kind 0 nothing, 1 ground, 2 object, 3 buildings, 4 tree
 Hit closest(vec3 o, vec3 d, float t0, float t1, uint mask) {
   Hit h; rayQueryEXT q; h.kind = 0; h.t = FAR; rayQueryInitializeEXT(q, world, gl_RayFlagsOpaqueEXT, mask, o, t0, d, t1);
   while (rayQueryProceedEXT(q)) {}
@@ -188,7 +188,7 @@ bool blocked(vec3 o, vec3 d, float t0, float t1) {
 }
 
 // ------------------------------------------------------------------ what a thing is like where a ray met it
-struct Surf { vec3 p, n, up, alb, own, f0; float rough, fp, lift, alt; int id; };   // f0: how much it mirrors head on; lift: how far off it to start the next ray
+struct Surf { vec3 p, n, up, alb, own, f0; float rough, fp, lift, alt; int id; float thin; };   // f0: how much it mirrors head on; lift: how far off it to start the next ray
 
 const uint COVER[12] = uint[12](0x8d9a76u, 0x3f5434u, 0x7d8456u, 0x84905au, 0xaea26cu, 0x9a958cu, 0xb9a98au, 0xf2f5f8u, 0x8a8a66u, 0x6a815cu, 0x466742u, 0x9aa386u);
 const float LINE_HW[10] = float[10](6.5, 5.5, 5., 4.2, 3.6, 3.2, 12., 0., 0., 1.5), LINE_PX[10] = float[10](1.1, .95, .75, .6, .5, .45, .55, .6, .45, .4), LINE_FAR[10] = float[10](1500., 300., 70., 40., 14., 9., 900., 6000., 500., 20.);
@@ -231,6 +231,8 @@ vec3 waves(vec3 up, double X, double Y, float fp, out float rough) {
   rough = sqrt(2. * var); return normalize(up - e * s.x - n * s.y);
 }
 
+vec3 vert(uint64_t p, int i) { F32 f = F32(p); return vec3(f.v[3 * i], f.v[3 * i + 1], f.v[3 * i + 2]); }
+
 void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   Patches PP = Patches(F.patches); Patch p = PP.v[h.id]; int M = F.mesh, q = h.prim; vec2 uv; const vec3 b = vec3(1. - h.b.x - h.b.y, h.b);
   if (q < 2 * M * M) {
@@ -242,7 +244,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     q -= 2 * M * M; int e = q >> 1; float x = (float(e % M) + ((q & 1) == 0 ? b.z : b.x + b.z * 0. + 0.)) / float(M); if ((q & 1) != 0) x = (float(e % M) + b.x + b.z) / float(M); e /= M;
     uv = e == 0 ? vec2(x, 0) : e == 1 ? vec2(1, x) : e == 2 ? vec2(1. - x, 1) : vec2(0, 1. - x);
   }
-  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; float wt, glow = 0., fp; int cls;
+  double la = p.lat0 + double(uv.y) * p.dla, lo = p.lon0 + double(uv.x) * p.dlo, X = lo * 88000.0lf, Y = la * 111000.0lf; float wt, glow = 0., fp; int cls; vec3 gn = vec3(0);
   s.up = normalize(mix(mix(p.up[0], p.up[1], uv.x), mix(p.up[2], p.up[3], uv.x), uv.y)); s.lift = p.my / float(M) * .05 + s.fp * .5; s.id = 1;
   fp = s.fp * (.6 + .4 / max(-dot(d, s.up), .15)); s.alt = 0.;
   wt = p.wet < 2. ? p.wet : sample_(p.wl, la, lo, fp, false); vec3 east = normalize(vec3(-s.up.y, s.up.x, 1e-9)), north = cross(s.up, east);
@@ -257,6 +259,15 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   }
   cls = cover_at(p.cl, la, lo, fp); if (cls == 8) cls = 6; if (cls == 0 && abs(float(la)) > 62.) cls = 7;
   s.alb = lin(COVER[clamp(cls, 0, 11)]);
+  if (p.roof != 0 && fp < 40.) {                                    // the side of a wood is wood, whatever the map says of the ground it stands on
+    ivec2 c = ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
+    if (cls != 1 && dot(gn, s.n) < .9) { cls = 1; s.alb = lin(COVER[1]); }
+  }
+  if (cls == 1 && p.roof == 0) s.alb = mix(vec3(.060, .045, .027), s.alb, .25 + .5 * vnoise(X / 9.0lf, Y / 9.0lf));      // under the trees: old leaves
+  if (cls == 1 && p.roof != 0 && fp < 40.) {                        // the tops of them
+    float w = 1. - smoothstep(4., 40., fp);
+    vec2 t = dnoise(X / 5.5lf, Y / 5.5lf) * .85 * (1. - smoothstep(1.2, 5., fp)) + dnoise(X / 1.9lf, Y / 1.9lf) * .5 * (1. - smoothstep(.4, 1.8, fp)); s.n = normalize(mix(s.n, gn, .7 * w) - east * t.x - north * t.y); s.lift = max(s.lift, 1.2 * w);
+  }
   if (cls == 5) { float k = max(fp * 3., 60.), g = vnoise(X / double(k), Y / double(k)); glow = .5 * g * g * clamp(fp / 400., .04, 1.); }
   if (fp < 60. && !plain) {
     float g = grit(X, Y, max(fp, .002)), k = cls == 1 ? .55 : cls == 5 ? .16 : .30;
@@ -319,8 +330,6 @@ vec4 wall(int mat, vec3 c, float a, float b, float fp, float seed) {
   return vec4(c, 0);
 }
 
-vec3 vert(uint64_t p, int i) { F32 f = F32(p); return vec3(f.v[3 * i], f.v[3 * i + 1], f.v[3 * i + 2]); }
-
 void object(inout Surf s, Hit h, vec3 d) {
   Ents EE = Ents(F.ents); Ent e = EE.v[h.id]; uint info = U32(e.tris).v[h.prim]; Parts PP = Parts(F.parts); Part p = PP.v[e.part0 + int(info >> 8)]; int f = int(info & 255u);
   vec3 v0 = vert(e.verts, 3 * h.prim), v1 = vert(e.verts, 3 * h.prim + 1), v2 = vert(e.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), q = o - p.p, real, X, Y; float a, b, fp = s.fp;
@@ -375,9 +384,17 @@ void building(inout Surf s, Hit h, vec3 d) {
   }
 }
 
+void tree(inout Surf s, Hit h, vec3 d) {
+  Cells CC = Cells(F.trees); Cell c = CC.v[h.id & 7]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
+  vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, (h.id & 7) > 2 ? .62 : .55); mat3 m = mat3(h.m);
+  s.up = normalize(m[2]); s.n = normalize(m * g); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((h.id >> 3) & 0x3fff); s.lift = .02 + s.fp * .3;
+  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = (h.id & 7) > 2 ? mix(vec3(.030, .055, .022), vec3(.050, .078, .028), q2) : mix(vec3(.045, .085, .020), vec3(.105, .120, .030), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .45; }
+  else s.alb = vec3(.115, .088, .064) * (.8 + .4 * q);
+}
+
 Surf surface(Hit h, vec3 o, vec3 d, float fp, bool plain) {
-  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.alb = vec3(.5); s.id = 0; s.alt = 0.;
-  if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else building(s, h, d);
+  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.;
+  if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else if (h.kind == 3) building(s, h, d); else tree(s, h, d);
   s.lift += length(s.p) * 1.5e-6; s.alb = clamp(s.alb, vec3(0), vec3(.95));
   return s;
 }
@@ -403,17 +420,18 @@ vec3 glance(vec3 o, vec3 d, float t0, float cone, out float t) {
 
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
-  px_ = uvec2(p); dim_ = 0; vec2 a = (vec2(p) + .5 + F.jit - F.k.zw) / F.k.xy; vec3 d = normalize(F.f + F.r * a.x - F.u * a.y); float cosf = dot(d, F.f), t0 = F.near / cosf; Hit g = closest(vec3(0), d, t0, FAR, 1u), h;
+  px_ = uvec2(p); dim_ = 0; vec2 a = (vec2(p) + .5 + F.jit - F.k.zw) / F.k.xy; vec3 d = normalize(F.f + F.r * a.x - F.u * a.y); float cosf = dot(d, F.f), t0 = F.near / cosf; Hit g = closest(vec3(0), d, t0, FAR, 255u), h = g;
   if (g.kind == 0) {                                                // between two patches? then the ground just beside it
     vec3 e = vec3(d.xy, d.z * 1.0033640898), o = F.eyen * (A + F.eyealt); float b = dot(o, normalize(e)), c = (A + F.eyealt - (A - 12000.)) * (A + F.eyealt + A - 12000.);
     if (b < 0. && b * b > c) { for (int i = 0; i < 4 && g.kind == 0; i++) g = closest(vec3(0), normalize(d + (F.r * float((i & 1) * 2 - 1) + F.u * float((i & 2) - 1)) * (.3 + .3 * float(i)) / F.k.x), t0, FAR, 1u); if (g.kind == 0) atomicAdd(count.holes, 1u); }
   }
-  h = closest(vec3(0), d, t0, g.kind != 0 ? g.t * (1. + 1.2 / F.k.y) : FAR, 254u); if (h.kind == 0) h = g;   // an object wins over ground a pixel's width in front of it
+  if (g.kind == 1) h = closest(vec3(0), d, g.t, g.t * (1. + 1.2 / F.k.y), 6u); if (h.kind == 0) h = g;    // an object wins over ground a pixel's width in front of it
   if (h.kind == 0) { imageStore(gAlb, p, vec4(0)); imageStore(gNrm, p, vec4(0)); imageStore(gOwn, p, vec4(0)); imageStore(gZ, p, vec4(FAR, 0, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
   Surf s = surface(h, vec3(0), d, h.t * cosf / F.k.y, false); vec3 o = s.p + s.n * s.lift + (h.kind == 1 ? s.up * s.lift : vec3(0)), E = vec3(0), own = s.own; float nl = dot(s.n, F.sun), vis = 1., ss = dot(s.up, F.sun), nu = dot(s.n, s.up);
   if (F.wire > 0. && min(min(h.b.x, h.b.y), 1. - h.b.x - h.b.y) < .04) s.alb *= .35;
   if (F.bright > 0.) { imageStore(gAlb, p, vec4(0, 0, 0, 1)); imageStore(gNrm, p, vec4(s.n, 0)); imageStore(gOwn, p, vec4((s.alb + s.f0) * (.55 + .35 * nu + .15 * dot(s.n, F.r)) + s.own, 0)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
   bool metal = s.rough > .1 && s.f0.x > .1, far = s.fp > 60.; vec3 sunc = sun_on(s.up);
+  if (s.thin > 0.) nl = max(nl, 0.) * (1. - s.thin * .5) + s.thin * (.35 + .35 * pow(clamp(dot(d, F.sun), 0., 1.), 3.));      // leaves let some of it through
   if (nl <= 0. || sunc.x + sunc.y <= 0.) vis = 0.; else if (F.shadow > 0. && blocked(o, toward_sun(), 0., 3e5)) vis = 0.;
   if (nl <= 0.) nl = 0.;
   vec3 base = sky_all(ss) + night(), mirror = reflect(d, s.n), Fr = vec3(0), w = s.n; if (dot(mirror, s.up) < .002 && h.kind == 1) mirror = normalize(mirror + s.up * (.004 - dot(mirror, s.up)));
@@ -424,13 +442,14 @@ void main() {
     if (vis > 0.) { float dd = nh * nh * (a2 - 1.) + 1., D = a2 / (PI * dd * dd), k = al / 2., V = .25 / max((c * (1. - k) + k) * (nl * (1. - k) + k), .02); own += min(PI * D * V * nl * (s.f0 + (1. - s.f0) * pow(1. - clamp(dot(hv, -d), 0., 1.), 5.)), vec3(60.)) * sunc; }
     if (metal) nl = 0.; else { Fr = s.f0 + (1. - s.f0) * fr * (1. - .7 * clamp(s.rough * 1.5, 0., 1.)); if (max(Fr.x, Fr.y) < .012) Fr = vec3(0); else if (far || F.eyealt > 3e4) { own += Fr * base * (h.kind == 1 ? .55 + .5 * fr : .6); s.alb *= 1. - Fr; Fr = vec3(0); } else s.alb *= 1. - Fr; }
   }
-  if (far) E = base * (.55 + .45 * nu);
+  bool skip = !far && F.n == 0u && ((px_.x + px_.y + F.frame) & 1u) != 0u;       // while moving, every other pixel; its neighbours' will do
+  if (far) E = base * (.55 + .45 * nu); else if (skip) E = vec3(-1);
   else {                                                            // one ray for the light from everything that is not the sun
     vec3 t, b; float r1 = rnd(), r2 = 2. * PI * rnd(); axes(s.n, t, b);
     if (metal) { float q = s.rough * s.rough, c = sqrt((1. - r1) / (1. + (q * q - 1.) * r1)), z = sqrt(max(1. - c * c, 0.)); w = reflect(d, normalize((t * cos(r2) + b * sin(r2)) * z + s.n * c)); if (dot(w, s.n) <= 0.) w = mirror; }
     else { float q = sqrt(r1); w = normalize((t * cos(r2) + b * sin(r2)) * q + s.n * sqrt(max(1. - r1, 0.))); }
   }
-  for (int i = far ? 1 : 0; i < (Fr.x > 0. ? 2 : 1); i++) { float tt; vec3 L = glance(o, i == 0 ? w : mirror, 0., i == 0 ? .03 : max(s.rough * .5, .002), tt); if (i == 0) E = min(L, vec3(8.)); else own += Fr * min(L, vec3(20.)); }
+  for (int i = far || skip ? 1 : 0; i < (Fr.x > 0. ? 2 : 1); i++) { float tt; vec3 L = glance(o, i == 0 ? w : mirror, 0., i == 0 ? .03 : max(s.rough * .5, .002), tt); if (i == 0) E = min(L, vec3(8.)); else own += Fr * min(L, vec3(20.)); }
   imageStore(gAlb, p, vec4(s.alb, 1)); imageStore(gNrm, p, vec4(s.n, nl)); imageStore(gOwn, p, vec4(min(own, vec3(100.)), s.alt)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(E, vis));
 }
 #endif
@@ -438,7 +457,11 @@ void main() {
 #if defined(TIME)
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
-  vec4 raw = imageLoad(gRaw, p), g = imageLoad(gAlb, p), old = vec4(0), m = vec4(0); vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float ws = 0., l = lum(raw.rgb);
+  vec4 raw = imageLoad(gRaw, p), g = imageLoad(gAlb, p), old = vec4(0), m = vec4(0); vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float ws = 0., l;
+  if (raw.x < 0.) {                                                 // not looked for this time: what those beside it found
+    vec3 s = vec3(0); float w = 0.; for (int i = 0; i < 4; i++) { ivec2 q = clamp(p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), F.size - 1); vec4 r = imageLoad(gRaw, q); float k = r.x < 0. ? 0. : exp(-abs(imageLoad(gZ, q).x - z.x) / (z.x * .02)) * pow(max(dot(imageLoad(gNrm, q).xyz, n), 0.), 8.) + 1e-5; s += r.rgb * k; w += k; } raw.rgb = w > 0. ? s / w : vec3(0);
+  }
+  l = lum(raw.rgb);
   if (g.a == 0.) { imageStore(hist, p, vec4(0)); imageStore(mom, p, vec4(0)); return; }
   if (F.n > 0u) { old = imageLoad(phist, p); m = imageLoad(pmom, p); ws = m.z > 0. ? 1. : 0.; }
   else {
@@ -462,13 +485,13 @@ void main() {
 vec4 from(ivec2 p) { return pc.flip == 0 ? imageLoad(hist, p) : pc.flip == 1 ? imageLoad(tmpA, p) : imageLoad(tmpB, p); }
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.size.x || p.y >= F.size.y) return;
-  const float K[3] = float[3](.375, .25, .0625); vec4 c = from(p), s = c; vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float w = 1., wv = 1.; vec4 m = imageLoad(mom, p);
+  const float K[2] = float[2](.5, .25); vec4 c = from(p), s = c; vec2 z = imageLoad(gZ, p).xy; vec3 n = imageLoad(gNrm, p).xyz; float w = 1., wv = 1.; vec4 m = imageLoad(mom, p);
   if (z.x < FAR && F.bright == 0.) {
     float len = max(m.z, 1.), var = max(m.y - m.x * m.x, 0.) + (len < 4. ? .25 * m.x * m.x + .002 : 0.), sl = 3.5 * sqrt(var / len) + 1e-4, sv = 2.2 * sqrt(max(c.a * (1. - c.a), len < 6. ? .15 : .01) / len) + .004, lc = lum(c.rgb), grow = z.x / F.k.x; int st = pc.step_;
     vec3 rd; { vec2 a = (vec2(p) + .5 - F.k.zw) / F.k.xy; rd = normalize(F.f + F.r * a.x - F.u * a.y); } float slope = grow / max(abs(dot(rd, n)), .05);
-    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) if (i != 0 || j != 0) {
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i != 0 || j != 0) {
       ivec2 q = p + ivec2(i, j) * st; if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, F.size))) continue; vec2 qz = imageLoad(gZ, q).xy; if (qz.x >= FAR) continue; vec4 v = from(q); vec3 qn = imageLoad(gNrm, q).xyz;
-      float k = K[abs(i)] * K[abs(j)] / .140625, e = k * exp(-abs(qz.x - z.x) / (slope * float(st) * 2.5 + 1e-7)) * pow(max(dot(n, qn), 0.), 32.), a = e * exp(-abs(lum(v.rgb) - lc) / sl), b = e * exp(-abs(v.a - c.a) / sv);
+      float k = K[abs(i)] * K[abs(j)] / .25, e = k * exp(-abs(qz.x - z.x) / (slope * float(st) * 2.5 + 1e-7)) * pow(max(dot(n, qn), 0.), 32.), a = e * exp(-abs(lum(v.rgb) - lc) / sl), b = e * exp(-abs(v.a - c.a) / sv);
       s.rgb += v.rgb * a; s.a += v.a * b; w += a; wv += b;
     }
   }
@@ -537,7 +560,7 @@ void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.out_.x || p.y >= F.out_.y) return;
   vec2 q = (vec2(p) + .5) * vec2(F.size) / vec2(F.out_); vec3 c = texelFetch(taaS, p, 0).rgb; c = c / max(1. - lum(c), .005);
   if (F.size == F.out_ && F.n >= 8u) { vec4 s = imageLoad(sum, p); c = mix(c, s.rgb / s.a, smoothstep(8., 96., float(F.n))); }
-  if (imageLoad(gZ, clamp(ivec2(q), ivec2(0), F.size - 1)).x >= FAR) { vec2 a = (q - F.k.zw) / F.k.xy; c += star(normalize(F.f + F.r * a.x - F.u * a.y)) * max(1. - lum(c) * 9., 0.) * vec3(1, 1, 1.06); }
+  if (imageLoad(gZ, clamp(ivec2(q), ivec2(0), F.size - 1)).x >= FAR) { vec2 a = (q - F.k.zw) / F.k.xy; c += star(normalize(F.f + F.r * a.x - F.u * a.y)) * max(1. - lum(c) * 60., 0.) * vec3(1, 1, 1.06); }
   c = pow(film(c * F.expo), vec3(1. / 2.2)); c += (hash2(uint(p.x), uint(p.y)) - .5) / 255.;
   uint v = U32(F.over).v[p.y * F.out_.x + p.x]; if (v != 0u) c = c * (1. - float(v >> 24) / 255.) + vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.;
   imageStore(screen, p, vec4(c, 1));
