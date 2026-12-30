@@ -162,6 +162,7 @@ extern double render_ms; extern int render_tris, render_patches;
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
 enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
 int eastern(double utc);
+extern int shooting;
 extern Var vars[];
 #define VAR(i) (vars[i].v)
 extern double world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;

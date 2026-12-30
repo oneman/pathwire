@@ -208,11 +208,12 @@ static void raster_band(int k, int tid)
 
 /* ------------------------------------------------------------------ the ground */
 #define N 16
+#define CELLS 20
 typedef struct { float x0, y0, x1, y1, s0, len; short cls, name; } Seg;     /* metres from the patch's middle */
 typedef struct {
   int lev, ix, iy, built, used; double lat0, lon0, dla, dlo, mx, my;       /* south west corner, size, metres across */
   V3 mid; float p[(N + 1) * (N + 1)][3]; float skirt, rmax;
-  Seg *seg; int nseg, *cell, cellat[65];                                    /* lines crossing each of 8 x 8 squares */
+  Seg *seg; int nseg, *cell, cellat[CELLS * CELLS + 1];                     /* lines crossing each of CELLS x CELLS squares */
   int ns, wet, litgen; V3 up[4]; float *slope; unsigned char *lit;          /* slope: (ns+1)^2 of east, north, height; wet 0 no, 1 all, 2 some; lit: LN+1 squared, sun over the hills */
 } Patch;
 #define LN 32
@@ -224,17 +225,18 @@ static Patch *show[MAXPATCH], *todo[MAXPATCH]; static int nshow, ntodo;
 /*                                   motorway trunk primary secondary tertiary street river state county rail */
 static const float LINE_HW[10] =   { 6.5f, 5.5f, 5.f, 4.2f, 3.6f, 3.2f, 12.f, 0, 0, 1.5f };     /* half as wide as it is, m */
 static const float LINE_PX[10] =   { 1.1f, .95f, .75f, .6f, .5f, .45f, .55f, .6f, .45f, .4f };   /* never thinner than this, pixels */
-static const float LINE_FAR[10] =  { 500, 400, 70, 40, 14, 9, 900, 6000, 500, 20 };              /* gone once a pixel is this many m */
+static const float LINE_FAR[10] =  { 1500, 300, 70, 40, 14, 9, 900, 6000, 500, 20 };              /* gone once a pixel is this many m */
 
 static void patch_lines(Patch *p)
 {
-  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = p->my / 50, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
-  int i, j, c, cap = 0, pass, cnt[65]; if (p->dla > 12) return;
+  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = p->my / 80, fine = p->my / 400, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
+  int i, j, c, cap = 0, pass, cnt[CELLS * CELLS + 1], k; if (p->dla > 12) return;
   for (i = 0; i < nlines; i++) {
     const Line *l = &lines[i]; double s = 0, m = mg + 2 * LINE_HW[l->cls], mla = m / ky, mlo = m / kx;
     if (px > LINE_FAR[l->cls] * 1.5 || l->la1 < p->lat0 - mla || l->la0 > la1 + mla || l->lo1 < p->lon0 - mlo || l->lo0 > lo1 + mlo) continue;
-    for (j = 0; j + 1 < l->n; j++) {
-      const double *a = l->pt + 2 * j, *b = a + 2; double x0 = (a[1] - clon) * kx, y0 = (a[0] - clat) * ky, x1 = (b[1] - clon) * kx, y1 = (b[0] - clat) * ky, len = hypot(x1 - x0, y1 - y0); Seg *g;
+    for (j = 0; j + 1 < l->n; j = k) {                                       /* k: the next point far enough off to show */
+      for (k = j + 1; k + 1 < l->n && fabs(l->pt[2 * k] - l->pt[2 * j]) * ky < fine && fabs(l->pt[2 * k + 1] - l->pt[2 * j + 1]) * kx < fine; k++) ;
+      const double *a = l->pt + 2 * j, *b = l->pt + 2 * k; double x0 = (a[1] - clon) * kx, y0 = (a[0] - clat) * ky, x1 = (b[1] - clon) * kx, y1 = (b[0] - clat) * ky, len = hypot(x1 - x0, y1 - y0); Seg *g;
       if (fmax(x0, x1) > -p->mx / 2 - m && fmin(x0, x1) < p->mx / 2 + m && fmax(y0, y1) > -p->my / 2 - m && fmin(y0, y1) < p->my / 2 + m && len > 0) {
         if (p->nseg == cap) p->seg = realloc(p->seg, (cap = cap ? 2 * cap : 64) * sizeof *p->seg);
         g = &p->seg[p->nseg++]; g->x0 = x0; g->y0 = y0; g->x1 = x1; g->y1 = y1; g->len = len; g->cls = l->cls; g->name = l->name; g->s0 = fmod(s, 12.192);
@@ -246,16 +248,16 @@ static void patch_lines(Patch *p)
   memset(p->cellat, 0, sizeof p->cellat);
   for (pass = 0; pass < 2; pass++) {                                        /* count, then fill */
     for (i = 0; i < p->nseg; i++) {
-      Seg *g = &p->seg[i]; double m = fmax(LINE_HW[g->cls] + .5, mg), cw = p->mx / 8, ch = p->my / 8, hx = cw / 2 + m, hy = ch / 2 + m, dx = g->x1 - g->x0, dy = g->y1 - g->y0; int cx, cy;
-      int ax = clampd(floor((fmin(g->x0, g->x1) - m + p->mx / 2) / cw), 0, 7), bx = clampd(floor((fmax(g->x0, g->x1) + m + p->mx / 2) / cw), 0, 7);
-      int ay = clampd(floor((fmin(g->y0, g->y1) - m + p->my / 2) / ch), 0, 7), by = clampd(floor((fmax(g->y0, g->y1) + m + p->my / 2) / ch), 0, 7);
+      Seg *g = &p->seg[i]; double m = fmax(LINE_HW[g->cls] + .5, mg), cw = p->mx / CELLS, ch = p->my / CELLS, hx = cw / 2 + m, hy = ch / 2 + m, dx = g->x1 - g->x0, dy = g->y1 - g->y0; int cx, cy;
+      int ax = clampd(floor((fmin(g->x0, g->x1) - m + p->mx / 2) / cw), 0, CELLS - 1), bx = clampd(floor((fmax(g->x0, g->x1) + m + p->mx / 2) / cw), 0, CELLS - 1);
+      int ay = clampd(floor((fmin(g->y0, g->y1) - m + p->my / 2) / ch), 0, CELLS - 1), by = clampd(floor((fmax(g->y0, g->y1) + m + p->my / 2) / ch), 0, CELLS - 1);
       for (cy = ay; cy <= by; cy++) for (cx = ax; cx <= bx; cx++) {
         double x = (cx + .5) * cw - p->mx / 2 - g->x0, y = (cy + .5) * ch - p->my / 2 - g->y0;
         if (fabs(x * dy - y * dx) > hx * fabs(dy) + hy * fabs(dx)) continue;
-        c = cy * 8 + cx; if (pass) p->cell[cnt[c]++] = i; else p->cellat[c + 1]++;
+        c = cy * CELLS + cx; if (pass) p->cell[cnt[c]++] = i; else p->cellat[c + 1]++;
       }
     }
-    if (!pass) { for (c = 0; c < 64; c++) p->cellat[c + 1] += p->cellat[c]; memcpy(cnt, p->cellat, sizeof cnt); p->cell = malloc((p->cellat[64] + 1) * sizeof *p->cell); }
+    if (!pass) { for (c = 0; c < CELLS * CELLS; c++) p->cellat[c + 1] += p->cellat[c]; memcpy(cnt, p->cellat, sizeof cnt); p->cell = malloc((p->cellat[CELLS * CELLS] + 1) * sizeof *p->cell); }
   }
 }
 
@@ -752,7 +754,7 @@ static Col ground_color(const Tri *t, const Patch *p, double u, double v, double
     }
   }
   if (p->nseg && VAR(V_ROADS)) {
-    int ce = (int)clampd(v * 8, 0, 7) * 8 + (int)clampd(u * 8, 0, 7);
+    int ce = (int)clampd(v * CELLS, 0, CELLS - 1) * CELLS + (int)clampd(u * CELLS, 0, CELLS - 1);
     for (i = p->cellat[ce]; i < p->cellat[ce + 1]; i++) {
       const Seg *g = &p->seg[p->cell[i]]; double ex = g->x1 - g->x0, ey = g->y1 - g->y0, s, d; float hw;
       if (g->cls > best || fp > LINE_FAR[g->cls]) continue;

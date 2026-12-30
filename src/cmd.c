@@ -443,7 +443,7 @@ CMD(shot)
   if (argc > 2 && sscanf(argv[2], "%dx%d", &w, &h) != 2) { w = win_w; h = win_h; }
   w = clampd(w, 64, 8192); h = clampd(h, 64, 8192); px = malloc((size_t)w * h * 4); { int ow = win_w, oh = win_h, n = 0; win_w = w; win_h = h;
     for (i = 0; i < was; i++) n = render(px, w, h, w, !i);
-    if (VAR(V_HUD)) hud_draw(px, w, h, n);
+    shooting = 1; if (VAR(V_HUD)) hud_draw(px, w, h, n); shooting = 0;
     if (con_open) con_draw(px, w, h);
     if (png_write(p, px, w, h)) con_print("wrote %s", p); else con_print("cannot write %s", p);
     win_w = ow; win_h = oh; }

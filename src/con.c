@@ -28,6 +28,7 @@ void con_print(const char *fmt, ...)
   do { char *e = strchr(s, '\n'); size_t n = e ? (size_t)(e - s) : strlen(s); if (n >= NCOL) n = NCOL - 1; memcpy(text_[nline % NLINE], s, n); text_[nline++ % NLINE][n] = 0; s = e ? e + 1 : NULL; } while (s);
   dirty |= 2;
 }
+int shooting;                                                                 /* a picture being saved: leave out what was last said */
 void con_page(int d) { page = clampd(page + d, 0, fmin(nline, NLINE) - 1); dirty |= 2; }
 
 void con_key(int k, int shift, int ctrl)                                     /* evdev code; the same as set 1 for the letters */
@@ -217,7 +218,7 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
   }
   (void)best;
   if (sel >= 0) { const Ent *e = &ents[sel]; snprintf(a, sizeof a, "%s  %s", e->name, *defs[e->def].about ? defs[e->def].about : defs[e->def].name); txt(&f, w - 10 - txw(a, s1), h - 12 - L, a, s1, 0xffe08a, 1); }
-  else if (!con_open && nline) txt(&f, w - 10 - txw(text_[(nline - 1) % NLINE], 1), h - 18, text_[(nline - 1) % NLINE], 1, 0xc8d2d6, 1);
+  else if (!con_open && nline && !shooting) txt(&f, w - 10 - txw(text_[(nline - 1) % NLINE], 1), h - 18, text_[(nline - 1) % NLINE], 1, 0xc8d2d6, 1);
 }
 
 void con_draw(uint32_t *px, int w, int h)

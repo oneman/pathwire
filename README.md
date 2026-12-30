@@ -6,6 +6,11 @@ A scientific earth dollhouse: a whole earth, drawn in software, with things of e
 
 It is one world the size of the real one. You can look at all of it, or at the 32nds on a one foot steel ruler lying in a field near Jamestown, and zoom between the two without a seam.
 
+| | |
+|---|---|
+| ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
+| ![Standard objects](doc/yard.jpg) | ![A steel ruler](doc/ruler.jpg) |
+
 ## Run it
 
     apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev
