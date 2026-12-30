@@ -463,7 +463,7 @@ static void draw_blocks(int job_, int tid)
 static struct { float su[MAXCAST + 16], sv[MAXCAST + 16], st[MAXCAST + 16], r[MAXCAST + 16]; int part0[MAXCAST + 1]; } cast; static int ncaster; static V3 sun_u, sun_v;
 typedef struct { V3 mid; double rad; const Part *p; const Ent *e; V3 o, x, y, z, d; } CastPart;   /* a ball round a part, its axes over their length squared, and the way to the sun in them */
 typedef struct { V3 x, y, z, d; } CastEnt; static CastEnt cent[MAXCAST];      /* the same for a whole thing */
-static CastPart *cpart; static int ncpart, ccpart; static V3 sunj;           /* sunj: somewhere on the sun's face, this frame */
+static CastPart *cpart; static float *pball[4]; static int ncpart, ccpart; static V3 sunj;           /* sunj: somewhere on the sun's face, this frame */
 
 static int hit_poly2(const void *pt, int fl, const int *ring, int nring, double ax, double ay, double bx, double by)
 {
@@ -572,11 +572,13 @@ static void near_set(Near *q, V3 p, double r)
     unsigned char ok[16]; int m = ncaster - c < 16 ? ncaster - c : 16, any = 0;
     for (k = 0; k < 16; k++) { float a = cast.su[c + k] - su, b = cast.sv[c + k] - sv, h = cast.st[c + k] - st + R, w = cast.r[c + k], e = w * 1.02f + h * .006f + R; ok[k] = (a * a + b * b <= e * e) & (h + w >= 0); any |= ok[k]; }
     if (any) for (k = 0; k < m; k++) if (ok[k]) {
-      int j, was = n; for (j = cast.part0[c + k]; j < cast.part0[c + k + 1] && n < MAXCAST; j++) {      /* then each of its parts */
-        const CastPart *g = &cpart[j]; V3 w = vsub(g->mid, p); double up = vdot(w, view.sun), e = g->rad * 1.02 + fmax(up, 0) * .006 + r; int a;
-        if (up + g->rad + r < 0 || vdot(w, w) - up * up > e * e) continue;
-        for (a = 0; a < 3; a++) { q->box[a][n] = (&g->p->lo.x)[a]; q->box[a + 3][n] = (&g->p->hi.x)[a]; }
-        q->id[n++] = j;
+      int j, l, was = n, end = cast.part0[c + k + 1]; for (j = cast.part0[c + k]; j < end; j += 16) {      /* then the balls round its parts, the same way */
+        const float *U = pball[0] + j, *V = pball[1] + j, *T = pball[2] + j, *B = pball[3] + j; unsigned char in[16]; int some = 0;
+        for (l = 0; l < 16; l++) { float a = U[l] - su, b = V[l] - sv, h = T[l] - st + R, e = B[l] * 1.02f + (h > 0 ? h : 0) * .006f + R; in[l] = (a * a + b * b <= e * e) & (h + B[l] >= 0); some |= in[l]; }
+        if (some) for (l = 0; l < 16 && j + l < end && n < MAXCAST; l++) if (in[l]) {
+          const Part *g = cpart[j + l].p; int a; for (a = 0; a < 3; a++) { q->box[a][n] = (&g->lo.x)[a]; q->box[a + 3][n] = (&g->hi.x)[a]; }
+          q->id[n++] = j + l;
+        }
       }
       if (n > was) { q->g0[q->ng] = was; q->gid[q->ng++] = c + k; }
     }
@@ -915,8 +917,8 @@ int render(uint32_t *out, int w, int h, int stride, int reset)
     if (e->hide || !q->npart || e->r * view.fy / fmax(vlen(c) - e->r, 1e-9) < .5) continue;
     cast.su[ncaster] = vdot(c, sun_u); cast.sv[ncaster] = vdot(c, sun_v); cast.st[ncaster] = vdot(c, view.sun); cast.r[ncaster] = e->r; cast.part0[ncaster] = ncpart;
     { CastEnt *t = &cent[ncaster++]; t->x = vmul(e->bx, 1 / e->sc[0]); t->y = vmul(e->by, 1 / e->sc[1]); t->z = vmul(e->bz, 1 / e->sc[2]); t->d = v3(vdot(sunj, t->x), vdot(sunj, t->y), vdot(sunj, t->z)); }
-    if (ncpart + q->npart > ccpart) cpart = realloc(cpart, (ccpart = 2 * (ncpart + q->npart)) * sizeof *cpart);
-    for (k = 0; k < q->npart; k++) { Frame f = part_frame(e, &q->part[k]); CastPart *g = &cpart[ncpart++]; V3 m = q->part[k].mid; g->mid = vadd(e->rel, vmad(vmad(vmul(e->bx, m.x * e->sc[0]), e->by, m.y * e->sc[1]), e->bz, m.z * e->sc[2])); g->rad = q->part[k].rad * fmax(fabs(e->sc[0]), fmax(fabs(e->sc[1]), fabs(e->sc[2]))) * 1.001; g->p = &q->part[k]; g->e = e; g->o = f.o; g->x = vmul(f.x, 1 / vdot(f.x, f.x)); g->y = vmul(f.y, 1 / vdot(f.y, f.y)); g->z = vmul(f.z, 1 / vdot(f.z, f.z)); g->d = v3(vdot(sunj, g->x), vdot(sunj, g->y), vdot(sunj, g->z)); }
+    if (ncpart + q->npart > ccpart) { cpart = realloc(cpart, (ccpart = 2 * (ncpart + q->npart)) * sizeof *cpart); for (k = 0; k < 4; k++) pball[k] = realloc(pball[k], (ccpart + 16) * sizeof(float)); }
+    for (k = 0; k < q->npart; k++) { Frame f = part_frame(e, &q->part[k]); CastPart *g = &cpart[ncpart++]; V3 m = q->part[k].mid; g->mid = vadd(e->rel, vmad(vmad(vmul(e->bx, m.x * e->sc[0]), e->by, m.y * e->sc[1]), e->bz, m.z * e->sc[2])); g->rad = q->part[k].rad * fmax(fabs(e->sc[0]), fmax(fabs(e->sc[1]), fabs(e->sc[2]))) * 1.001; pball[0][ncpart - 1] = vdot(g->mid, sun_u); pball[1][ncpart - 1] = vdot(g->mid, sun_v); pball[2][ncpart - 1] = vdot(g->mid, view.sun); pball[3][ncpart - 1] = g->rad; g->p = &q->part[k]; g->e = e; g->o = f.o; g->x = vmul(f.x, 1 / vdot(f.x, f.x)); g->y = vmul(f.y, 1 / vdot(f.y, f.y)); g->z = vmul(f.z, 1 / vdot(f.z, f.z)); g->d = v3(vdot(sunj, g->x), vdot(sunj, g->y), vdot(sunj, g->z)); }
   }
   cast.part0[ncaster] = ncpart;
   { static double az = -1, el = -1, rel = -1; if (fabs(az - view.sunaz) > .02 || fabs(el - view.sunel) > .01 || rel != VAR(V_RELIEF)) { az = view.sunaz; el = view.sunel; rel = VAR(V_RELIEF); sungen++; } }
