@@ -7,7 +7,7 @@
 #include <zlib.h>
 #include "pw.h"
 
-Layer layers[64]; int nlayers;
+Layer layers[MAXLAYER]; int nlayers;
 Line *lines; int nlines; const char **line_names;
 Block *blocks; int nblocks; Node *nodes; int *block_order;
 
@@ -52,7 +52,7 @@ static int load_layer(const char *path, const char *name)
   struct { char m[4]; uint32_t kind; int32_t w, h; double lat1, lon0, per, scale; } hd;
 #pragma pack(pop)
   size_t n, i, c; unsigned char *r = unpack(path, &hd, sizeof hd, &n); Layer *l = &layers[nlayers];
-  if (!r || memcmp(hd.m, "PWL1", 4) || nlayers == 64 || hd.w < 2 || hd.h < 2 || !(hd.per > 0)) { free(r); fprintf(stderr, "pathwire: cannot read %s\n", path); return 0; }
+  if (!r || memcmp(hd.m, "PWL1", 4) || nlayers == MAXLAYER || hd.w < 2 || hd.h < 2 || !(hd.per > 0)) { free(r); fprintf(stderr, "pathwire: cannot read %s\n", path); return 0; }
   c = (size_t)hd.w * hd.h;
   if (n != c * (hd.kind == 'h' ? 2 : 1)) { free(r); fprintf(stderr, "pathwire: %s is cut short\n", path); return 0; }
   memset(l, 0, sizeof *l);
@@ -100,12 +100,36 @@ static inline double lerp4(double a, double b, double c, double d, double tx, do
   return p + (q - p) * ty;
 }
 
+/* which grids reach into each square degree, finest first, so that a place looks at no others */
+static struct { int at, n; } over[3][180][360]; static short *overs;
+static inline int kind_no(int kind) { return kind == 'h' ? 0 : kind == 'w' ? 1 : 2; }
+static inline int row_of(double la) { int y = (int)floor(la) + 90; return y < 0 ? 0 : y > 179 ? 179 : y; }
+static inline int col_of(double lo) { int x = (int)floor(lo) + 180; if (x >= 0 && x < 360) return x; x %= 360; return x < 0 ? x + 360 : x; }
+
+static void index_layers(void)
+{
+  int t, x, y, k, n = 0, cap = 1 << 18;
+  overs = malloc(cap * sizeof *overs);
+  for (t = 0; t < 3; t++) for (y = 0; y < 180; y++) for (x = 0; x < 360; x++) {
+    over[t][y][x].at = n;
+    if (n + nlayers > cap) overs = realloc(overs, (cap *= 2) * sizeof *overs);
+    for (k = nlayers - 1; k >= 0; k--) {
+      const Layer *l = &layers[k]; double w = l->w / l->per, h = l->h / l->per, dx = x - 180 - l->lon0;
+      if (kind_no(l->kind) != t || y - 90 > l->lat1 || y - 89 < l->lat1 - h) continue;
+      if (l->per * 360 <= l->w + .5 || (dx <= w && dx + 1 >= 0) || (dx + 360 <= w)) overs[n++] = k;
+    }
+    over[t][y][x].n = n - over[t][y][x].at;
+  }
+}
+
 static double sample(int kind, double la, double lo, double res)
 {
-  double have = 0, sum = 0; int k;
-  for (k = nlayers - 1; k >= 0 && have < 1; k--) {          /* finest first */
-    const Layer *l = &layers[k]; double x, y, w, tx, ty, v; size_t i[4]; int m;
-    if (l->kind != kind || (w = inside(l, la, lo, &x, &y)) <= 0) continue;
+  double have = 0, sum = 0; int k, t = kind_no(kind), r = row_of(la), c = col_of(lo), n; const short *o;
+  if (!overs) return 0;
+  o = overs + over[t][r][c].at; n = over[t][r][c].n;
+  for (k = 0; k < n && have < 1; k++) {                     /* finest first */
+    const Layer *l = &layers[o[k]]; double x, y, w, tx, ty, v; size_t i[4]; int m;
+    if ((w = inside(l, la, lo, &x, &y)) <= 0) continue;
     m = mip_of(l, res); corners(l, m, x, y, i, &tx, &ty);
     if (kind == 'h') { const short *d = l->mip[m]; v = l->scale * lerp4(d[i[0]], d[i[1]], d[i[2]], d[i[3]], tx, ty); }
     else { const unsigned char *d = l->mip[m]; v = lerp4(d[i[0]], d[i[1]], d[i[2]], d[i[3]], tx, ty) / 255; }
@@ -118,10 +142,12 @@ double water_at(double la, double lo, double res) { return sample('w', la, lo, r
 
 int cover_at(double la, double lo, double res)
 {
-  int k, m, x, y;
-  for (k = nlayers - 1; k >= 0; k--) {
-    const Layer *l = &layers[k]; double fx, fy;
-    if (l->kind != 'c' || inside(l, la, lo, &fx, &fy) < .5) continue;
+  int k, m, x, y, r = row_of(la), c = col_of(lo), n; const short *o;
+  if (!overs) return C_NONE;
+  o = overs + over[2][r][c].at; n = over[2][r][c].n;
+  for (k = 0; k < n; k++) {
+    const Layer *l = &layers[o[k]]; double fx, fy;
+    if (inside(l, la, lo, &fx, &fy) < .5) continue;
     m = mip_of(l, res);
     if (!m) {                                                /* nearer than the data: fray the squares' edges */
       double a = fx * 2.7, b = fy * 2.7; fx += (noise2(a, b) - .5) * .9 + (noise2(a * 3.1, b * 3.1) - .5) * .45; fy += (noise2(a + 91, b + 7) - .5) * .9 + (noise2(a * 3.1 + 17, b * 3.1) - .5) * .45;
@@ -288,6 +314,7 @@ int data_load(const char *dir)
   closedir(d);
   for (i = 0; i < nlayers; i++) mips(&layers[i]);
   qsort(layers, nlayers, sizeof *layers, by_fineness);
+  index_layers();
   blocks_settle();
   return nlayers;
 }

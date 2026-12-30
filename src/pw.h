@@ -16,6 +16,7 @@
 #include <gmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define PREC 256
 #define PI 3.14159265358979323846
@@ -83,7 +84,8 @@ typedef struct {                         /* a building: a footprint and a height
 } Block;
 typedef struct { V3 lo, hi; int kid, n; } Node;  /* n > 0: leaf of n blocks from kid */
 
-extern Layer layers[64]; extern int nlayers;
+enum { MAXLAYER = 256 };
+extern Layer layers[MAXLAYER]; extern int nlayers;
 extern Line *lines; extern int nlines; extern const char **line_names;
 extern Block *blocks; extern int nblocks; extern Node *nodes; extern int *block_order;
 int    data_load(const char *dir);
@@ -95,7 +97,7 @@ void   blocks_settle(void);                            /* put each building on t
 void   block_triangulate(Block *b);
 
 /* ---- ent.c: what is on it ---- */
-enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD };
+enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD, P_LOFT };
 enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
 extern const char *const MAT_NAME[NMAT];
 typedef struct {
@@ -104,9 +106,10 @@ typedef struct {
   mpq_t qp[3], qs[3], qt[2];             /* exact: place of the middle of the base, size, size of the top */
   double p[3], s[3], t[2];               /* the same, rounded */
   double yaw, pitch, roll;
-  int n, ntri; double *poly; unsigned short *tri;   /* prism outline, x y pairs, counter-clockwise */
-  char axis; char *text;                 /* cylinder axis x y z; board text, @ = the entity's own */
-  V3 bx, by, bz; double rad;             /* turned axes, bounding radius about the middle */
+  int n, ntri; double *poly; unsigned short *tri;   /* prism outline, x y pairs, counter-clockwise; the bottom one of a loft */
+  double *top; int ntop; unsigned short *ttri;      /* loft: the top outline, corner for corner with the bottom one */
+  char axis; char *text;                 /* which way a cylinder, prism or loft runs: x y z; board text, @ = the entity's own */
+  V3 bx, by, bz, lo, hi, mid; double rad;   /* turned axes; a box and a ball round it, in the object's axes */
 } Part;
 typedef struct {
   char name[32], *about; Part *part; int npart, level; char *text;   /* level: stands upright whatever the slope */
@@ -123,6 +126,7 @@ typedef struct {
   char *a, *b; int link;                 /* a link joins two others */
   V3 bx, by, bz, mid; double r;          /* earth-fixed axes; middle from fix; radius */
   V3 rel;                                /* fix - eye, this frame */
+  unsigned round;                        /* when it was last worked out */
 } Ent;
 extern Def *defs; extern int ndefs;
 extern Ent *ents; extern int nents, sel;
@@ -158,6 +162,25 @@ int  project(V3 rel, double *x, double *y);             /* eye-relative to view 
 void ground_changed(void);
 extern double render_ms; extern int render_tris, render_patches;
 
+/* ---- touch.c: what lies on what ---- */
+int  ent_top(const Ent *e, double lat, double lon, double *h, V3 *n);    /* how high e's top is there, m above the sea, and which way it faces; 0 = it is not there */
+int  roof_top(double lat, double lon, double *h);                        /* the same for the plain buildings */
+void lay(Ent *e);                                                        /* e has just been put at the cursor: rest it on what is there */
+int  slide(int i, double x0, double y0, double x1, double y1);           /* move ents[i] as far as the cursor went, over what is under it */
+
+/* ---- keep.c: what you place stays ---- */
+typedef struct Base Base;
+extern int keeping;                                /* a window is open: keep by itself. Else only when told to. */
+extern int keep_reading;                           /* what was kept is being put back */
+void keep_open(const char *name);                  /* this world has just been loaded: remember how it came, and put back what was placed in it */
+void keep_saved(const char *path);                 /* this file now holds the world as it is */
+void keep_later(void);  void keep_tick(void);      /* something changed; is it time to write it down */
+int  keep_now(int always);
+void keep_aside(void);  void keep_clear(void);     /* put what is kept in another file, now or before it is next written over */
+int  keep_orphan(int argc, char **argv);           /* a line that makes no sense now, but may later: do not lose it */
+const char *keep_name(void);
+Base *keep_which(void);  void keep_use(Base *b);
+
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
 enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
@@ -176,6 +199,9 @@ void cmd_key(const char *key, int down);
 void cmd_frame(double dt);
 int  cmd_complete(const char *s, char *out, size_t n);
 void world_text(char **out, size_t *n);
+void word_write(FILE *f, const char *s);           /* quoted if it has to be */
+void ent_write(FILE *f, const Ent *e);             /* the line that makes it again */
+void mp_text(const mpf_t v, int places, char *out, size_t n);
 extern int con_open;
 void con_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */

@@ -66,7 +66,7 @@ void len_short(double m, char *o, size_t n, int feet)
     double in = m / .0254, ain = fabs(in);
     if (ain < 12 - 1e-9) {                                             /* to the 64th, in lowest terms */
       long k = lround(ain * 64), w, f = 64; const char *g = m < 0 ? "-" : "";
-      if (ain < 1. / 128) { snprintf(o, n, "%.3g in", in); return; }
+      if (ain < 1. / 128 || (ain < 1. / 16 && fabs(ain * 64 - k) > .01)) { snprintf(o, n, "%.3g in", in); return; }
       w = k / 64; k %= 64; while (k && !(k & 1)) { k >>= 1; f >>= 1; }
       if (!k) snprintf(o, n, "%s%ld in", g, w);
       else if (w) snprintf(o, n, "%s%ld-%ld/%ld in", g, w, k, f);

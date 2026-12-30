@@ -72,6 +72,12 @@ static void road(const char *what, double la0, double lo0, double la1, double lo
   int no[8], i; va_list v; va_start(v, n); for (i = 0; i < n; i++) no[i] = va_arg(v, int); va_end(v);
   near(what, drive(la0, lo0, la1, lo1, no, n), km, tol);
 }
+static double top(double la, double lo)
+{
+  double m = -1e9, kx = m_per_lon(la), ky = m_per_lat(la); int i, j;
+  for (i = -30; i <= 30; i++) for (j = -30; j <= 30; j++) m = fmax(m, ground(la + i * 20 / ky, lo + j * 20 / kx, 1));
+  return m;
+}
 
 int main(void)
 {
@@ -95,10 +101,14 @@ int main(void)
   /* noon at Greenwich on 2026-12-30: the equation of time is about -2 m 20 s, so the sun is a little east of south */
   s = sun_dir(1798632000); f = enu_at(51.4779, 0); near("noon sun at Greenwich, degrees up", asin(vdot(s, f.u)) / RAD, 90 - 51.4779 - 23.17, .05);
   near("  and its bearing", atan2(vdot(s, f.e), vdot(s, f.n)) / RAD, 179.35, .2);
+  /* the ground: the highest within 600 m of a published summit. Radar runs low on sharp ones; Fuji is blunt */
+  if (!data_load("data")) { bad++; n++; printf("FAIL no data/\n"); }
+  near("Everest, m (published 8849, radar is low)", top(27.98806, 86.925), 8849, 150); near("K2, m", top(35.88139, 76.51333), 8611, 80);
+  near("Fuji, m", top(35.3606, 138.7274), 3776, 40); near("Aoraki, m", top(-43.595, 170.14194), 3724, 100);
+  near("and the sea in between, m", ground(20, 140, 30), 0, 0);
   len_short(.3048, t, sizeof t, 1); n++; if (strcmp(t, "1 ft 0 in")) { bad++; printf("FAIL %s\n", t); }
   len_short(.092075, t, sizeof t, 1); n++; if (strcmp(t, "3-5/8 in")) { bad++; printf("FAIL %s\n", t); }
   /* distances by the exit numbers, which count miles: I-664 meets I-64 at 264, I-64 meets I-95 at 190, which is 75 there, and I-95 meets I-395 at 170 */
-  if (!data_load("data")) { bad++; n++; printf("FAIL no data/\n"); }
   road("shipyard to the Capitol by I-664, 64, 95 and 395, km", 36.985, -76.427076, 38.904, -77.015494, 301, 3, 4, 664, 64, 95, 395);
   road("  and back", 38.904, -77.015696, 36.985, -76.427261, 301, 3, 4, 664, 64, 95, 395);
   road("I-64 west, I-664 to I-95", 37.034655, -76.35, 37.551502, -77.4, 74 * 1.609344, 3, 1, 64);

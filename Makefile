@@ -6,7 +6,7 @@ CC ?= cc
 CFLAGS ?= -O3 -march=native
 FLAGS = -std=gnu11 -fno-math-errno -Wall -Wextra -Wno-format-truncation -Wno-misleading-indentation $$(pkg-config --cflags xcb xcb-shm)
 LIBS = $$(pkg-config --libs xcb xcb-shm) -lgmp -lz -lm -lpthread
-OBJ = main.o cmd.o con.o render.o ent.o data.o geo.o units.o png.o
+OBJ = main.o cmd.o con.o render.o ent.o touch.o keep.o data.o geo.o units.o png.o
 
 pathwire: $(OBJ:%=obj/%)
 	$(CC) $(CFLAGS) -o $@ $^ $(LIBS)
