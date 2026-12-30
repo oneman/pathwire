@@ -161,7 +161,7 @@ int main(int argc, char **argv)
   if (!open_window()) return 1;
   if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
-  cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
+  cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
   for (last = now(); !quit; ) {
     xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 }; double t = now(), dt; int show = 0;
     while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
