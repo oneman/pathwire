@@ -424,7 +424,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "add", c_add, "DEF [NAME] [key=value ...]   put one where the cursor is, or at lat= lon=" }, { "del", c_del, "[NAME]" }, { "copy", c_copy, "[NAME [NEW] [key=value ...]]   another like it, at the cursor" },
   { "set", c_set, "NAME key value   or   VARIABLE number   or nothing, to list the variables" }, { "move", c_move, "NAME EAST NORTH [UP]" }, { "put", c_put, "NAME LAT,LON" }, { "turn", c_turn, "NAME DEGREES" },
   { "array", c_array, "NAME COUNT X Y   a row of copies" }, { "link", c_link, "A B [TEXT]   join two things and say how far" }, { "mark", c_mark, "twice: measure between two places" }, { "dist", c_dist, "A B" },
-  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
+  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism loft board) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
   { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },

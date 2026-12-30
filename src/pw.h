@@ -95,7 +95,7 @@ void   blocks_settle(void);                            /* put each building on t
 void   block_triangulate(Block *b);
 
 /* ---- ent.c: what is on it ---- */
-enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD };
+enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD, P_LOFT };
 enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
 extern const char *const MAT_NAME[NMAT];
 typedef struct {
@@ -104,9 +104,10 @@ typedef struct {
   mpq_t qp[3], qs[3], qt[2];             /* exact: place of the middle of the base, size, size of the top */
   double p[3], s[3], t[2];               /* the same, rounded */
   double yaw, pitch, roll;
-  int n, ntri; double *poly; unsigned short *tri;   /* prism outline, x y pairs, counter-clockwise */
-  char axis; char *text;                 /* cylinder axis x y z; board text, @ = the entity's own */
-  V3 bx, by, bz; double rad;             /* turned axes, bounding radius about the middle */
+  int n, ntri; double *poly; unsigned short *tri;   /* prism outline, x y pairs, counter-clockwise; the bottom one of a loft */
+  double *top; int ntop; unsigned short *ttri;      /* loft: the top outline, corner for corner with the bottom one */
+  char axis; char *text;                 /* which way a cylinder, prism or loft runs: x y z; board text, @ = the entity's own */
+  V3 bx, by, bz, lo, hi, mid; double rad;   /* turned axes; a box and a ball round it, in the object's axes */
 } Part;
 typedef struct {
   char name[32], *about; Part *part; int npart, level; char *text;   /* level: stands upright whatever the slope */
