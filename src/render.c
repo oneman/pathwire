@@ -745,7 +745,10 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
     if (y >= w / 2 && w > .012) { double yy = w - y; if (yy < .16 * fmin(w, .0254) && rule_mark(x, yy, w, r, 1)) return cmul(c, .10f); }
   }
   if (f == 6) { a = atan2(q.y, q.x) * p->s[0] * kx; b = real.z; } else if (f == 0 || f == 1) { a = real.y; b = real.z; } else if (f == 2 || f == 3) { a = real.x; b = real.z; } else { a = real.x; b = real.y; }
-  if ((p->kind == P_PRISM || p->kind == P_LOFT) && f == 2) { a = real.x * -t->n[1] + real.y * t->n[0]; a = hypot(real.x, real.y) * (a < 0 ? -1 : 1); }
+  if (p->kind == P_PRISM && f == 2) { a = real.x * -t->n[1] + real.y * t->n[0]; a = hypot(real.x, real.y) * (a < 0 ? -1 : 1); }
+  if (p->kind == P_LOFT && f == 2) {                                         /* along the side, so that grain runs straight up it */
+    Frame g = part_frame(e, p); V3 m = v3(t->n[0], t->n[1], t->n[2]); double u = vdot(m, g.x) / vlen(g.x), v = vdot(m, g.y) / vlen(g.y); a = (real.y * u - real.x * v) / fmax(hypot(u, v), 1e-9);
+  }
   switch (p->mat) {
   case M_BRICK: case M_WINDOWS: if (f < 4 || f == 6) c = wall(p->mat, c, a, b, fp, e->yaw); else c = cmul(c, 1 + .1f * grit(a, b, fmax(fp, .001))); break;
   case M_STEEL: *gloss = .55f; c = cmul(c, 1 + .10f * (vnoise(a / fmax(fp * 40, .02), b / fmax(fp * 1.5, .00012)) - .5f)); break;
@@ -849,8 +852,8 @@ static void shade_row(int y, int tid)
         z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = view.enu.u; n = v3(t->n[0], t->n[1], t->n[2]); h1 = mpf_get_d(e->geo.alt);
         q = into(&f.x, &f.y, &f.z, vsub(P, f.o)); lx = vlen(f.x); ly = vlen(f.y); lz = vlen(f.z); real = v3(q.x * lx, q.y * ly, q.z * lz);
         if (t->face == 6) {                                                  /* round things are round, however few flats they were drawn with */
-          V3 g; if (p->kind == P_BALL) g = v3(q.x / (p->s[0] * p->s[0]), q.y / (p->s[1] * p->s[1]), q.z / (p->s[2] * p->s[2]));
-          else { double r = hypot(q.x, q.y); g = v3(q.x / fmax(r, 1e-12), q.y / fmax(r, 1e-12), (p->s[0] - p->t[0]) / p->s[2]); }
+          V3 g; double k; if (p->kind == P_BALL) { g = v3(q.x / (p->s[0] * p->s[0]), q.y / (p->s[1] * p->s[1]), q.z / (p->s[2] * p->s[2])); k = 1 / sqrt(fmax(vdot(g, q), 1e-12)) - 1; P = vmad(vmad(vmad(P, f.x, q.x * k), f.y, q.y * k), f.z, q.z * k); }
+          else { double r = hypot(q.x, q.y); g = v3(q.x / fmax(r, 1e-12), q.y / fmax(r, 1e-12), (p->s[0] - p->t[0]) / p->s[2]); k = (p->s[0] + (p->t[0] - p->s[0]) * q.z / p->s[2]) / fmax(r, 1e-12) - 1; P = vmad(vmad(P, f.x, q.x * k), f.y, q.y * k); }      /* P: out to the round itself, or its own shadow falls on the flats */
           n = vnorm(vmad(vmad(vmul(f.x, g.x / (lx * lx)), f.y, g.y / (ly * ly)), f.z, g.z / (lz * lz)));
         }
         alb = part_color(e, p, t, q, real, fp, &gloss);
