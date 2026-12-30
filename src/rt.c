@@ -212,7 +212,7 @@ static int send_blue(void)
 #define NTRI (2 * M * M + 8 * M)
 #define MAXSLOT 8192
 #define TREELEV 15                                                           /* from this fine on (150 m across) each tree is one of its own */
-typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g; } Patch;
+typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g;   uint64_t open; } Patch;
 #define NHASH 32768
 static Patch *hash[NHASH]; static int npatch, slots[MAXSLOT], nslot, frame; static Patch *show[MAXSLOT], *todo[MAXSLOT], *want[MAXSLOT]; static int nshow, ntodo, nwant, pending; static VkAccelerationStructureBuildSizesInfoKHR patch_size;
 
@@ -228,11 +228,26 @@ static void pick_layers(int kind, double la0, double lo0, double la1, double lo1
   if (n == 4) for (k = 0; k < nlayers; k++) if (layers[k].kind == kind) { o[3] = k; break; }      /* the whole earth is always under them */
 }
 
+/* places something has cleared for itself (clear=60m): no woods there, seen from far off either */
+static struct { double la, lo, r; } *open_; static int nopen;
+static uint64_t open_of(const Patch *p)                                      /* which of them touch this patch */
+{
+  uint64_t h = 1 + (VAR(V_TREES) != 0); int i, j; double my = m_per_lat(p->lat0), mx = m_per_lon(p->lat0 + p->dla / 2);
+  for (i = 0; i < nopen; i++) { double r = open_[i].r + 1.42 * p->my / M, v[3] = { open_[i].la, open_[i].lo, open_[i].r }; if (r * my <= 0 || open_[i].la < p->lat0 - r / my || open_[i].la > p->lat0 + p->dla + r / my || open_[i].lo < p->lon0 - r / mx || open_[i].lo > p->lon0 + p->dlo + r / mx) continue;
+    for (j = 0; j < 3; j++) { uint64_t u; memcpy(&u, &v[j], 8); h = (h ^ u ^ u >> 29) * 1099511628211ull; } }
+  return h;
+}
 static void patch_build(Patch *p)
 {
   int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
   p->nseg = g->nseg = ground_lines(p->lat0, p->lon0, p->dla, p->dlo, &p->seg, &p->cell); g->roof = VAR(V_TREES) && p->lev < TREELEV;
-  if (g->roof) clearings(p->seg, p->nseg, p->mx, p->my, M, clear);
+  if (g->roof) {
+    clearings(p->seg, p->nseg, p->mx, p->my, M, clear); p->open = open_of(p);
+    for (k = 0; k < nopen; k++) {
+      double r = open_[k].r + 1.42 * fmax(p->my, p->mx) / M, y = (open_[k].la - p->lat0) / p->dla, x = (open_[k].lo - p->lon0) / p->dlo, a = r / p->my, b = r / p->mx; if (open_[k].r < .3 * res || y < -a || y > 1 + a || x < -b || x > 1 + b) continue;
+      for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (hypot((j / (double)M - y) * p->my, (i / (double)M - x) * p->mx) < r) clear[j * (M + 1) + i] = 1;
+    }
+  }
   p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
   for (j = 0; j <= M; j++) {
     double la = p->lat0 + p->dla * j / M, s = sin(la * RAD), c = cos(la * RAD), n = WGS_A / sqrt(1 - WGS_E2 * s * s);
@@ -273,9 +288,10 @@ static Patch *patch_get(int lev, int ix, int iy)
   p->dla = p->dlo = 45. / ldexp(1, lev); p->lat0 = -90 + iy * p->dla; p->lon0 = -180 + ix * p->dlo; p->my = m_per_lat(p->lat0 + p->dla / 2) * p->dla; p->mx = m_per_lon(p->lat0 + p->dla / 2) * p->dlo;
   p->mid = ecef(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2, ground(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2, p->my / M)); return p;
 }
-static void patch_trim(void)
+static int trim_now; static void patch_trim(void)
 {
-  static Patch *keep[MAXSLOT]; int i, n = 0, age = npatch > 6000 ? 2 : npatch > 4000 ? 20 : 240; if (npatch < 1500 + 2 * nshow && npatch < 5000) return;
+  static Patch *keep[MAXSLOT]; int i, n = 0, age = npatch > 6000 ? 2 : npatch > 4000 ? 20 : 240; if (!trim_now && npatch < 1500 + 2 * nshow && npatch < 5000) return;
+  trim_now = 0;
   for (i = 0; i < NHASH; i++) { if (hash[i]) { if (frame - hash[i]->used <= age) keep[n++] = hash[i]; else patch_free(hash[i]); } hash[i] = NULL; }
   npatch = n; for (i = 0; i < n; i++) { unsigned h = spot_of(keep[i]->lev, keep[i]->ix, keep[i]->iy); while (hash[h]) h = (h + 1) % NHASH; hash[h] = keep[i]; }
 }
@@ -321,10 +337,17 @@ static void descend(int lev, int ix, int iy, double px)
 }
 static int coarser(const void *a, const void *b) { const Patch *p = *(Patch *const *)a, *q = *(Patch *const *)b; return p->lev != q->lev ? p->lev - q->lev : p->ix != q->ix ? p->ix - q->ix : p->iy - q->iy; }
 
+static void find_open(void)                                                  /* when what is cleared has changed, the woods it touches are made again */
+{
+  static int was = -1, trees = -1; int i, n = 0; if (was == ents_version && trees == (VAR(V_TREES) != 0)) return;
+  was = ents_version; trees = VAR(V_TREES) != 0; for (i = 0; i < nents; i++) n += ents[i].clear > 0 && !ents[i].hide;
+  open_ = realloc(open_, (n + 1) * sizeof *open_); for (nopen = i = 0; i < nents; i++) if (ents[i].clear > 0 && !ents[i].hide) { open_[nopen].la = mpf_get_d(ents[i].geo.lat); open_[nopen].lo = mpf_get_d(ents[i].geo.lon); open_[nopen++].r = ents[i].clear; }
+  for (i = 0; i < NHASH; i++) { Patch *p = hash[i]; if (p && p->built && p->lev < TREELEV && p->my / M < 160 && (p->g.roof || trees) && p->open != open_of(p)) { p->used = frame - 100000; trim_now = 1; } }
+}
 static void find_ground(double ms)                                           /* ms: how long may go on new ground, below 0 as long as it takes */
 {
   int i, k; double t;
-  frame++; build_all = ms < 0; patch_trim(); nshow = ntodo = nwant = 0; most = 300 * sqrt(fmax(view.h, 360) / 720.); tan_l = view.w / 2. / view.fx * 1.12; tan_v = view.h / 2. / view.fy * 1.12; side_l = hypot(1, tan_l); side_v = hypot(1, tan_v);
+  frame++; build_all = ms < 0; find_open(); patch_trim(); nshow = ntodo = nwant = 0; most = 300 * sqrt(fmax(view.h, 360) / 720.); tan_l = view.w / 2. / view.fx * 1.12; tan_v = view.h / 2. / view.fy * 1.12; side_l = hypot(1, tan_l); side_v = hypot(1, tan_v);
   for (i = 0; i < 8; i++) for (k = 0; k < 4; k++) descend(0, i, k, 1e9);
   t = now(); parallel(ntodo, build_job); pending = nwant;
   if (nwant) { qsort(want, nwant, sizeof *want, coarser); for (i = 0; i < nwant && (!i || now() - t < ms); i += ntodo) { ntodo = nwant - i < 24 ? nwant - i : 24; memcpy(todo, want + i, ntodo * sizeof *todo); parallel(ntodo, build_job); } }
