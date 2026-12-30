@@ -72,6 +72,43 @@ static void road(const char *what, double la0, double lo0, double la1, double lo
   int no[8], i; va_list v; va_start(v, n); for (i = 0; i < n; i++) no[i] = va_arg(v, int); va_end(v);
   near(what, drive(la0, lo0, la1, lo1, no, n), km, tol);
 }
+/* ---- bridges: how much room there is over each interstate, and how steep it gets on them ---- */
+static double above(double la, double lo, double h, double *z)               /* from height h there straight up to the next road, m; z: its height */
+{
+  double t; int s = slab_under(ecef(la, lo, h), enu_at(la, lo).u, &t); *z = h + t; return s < 0 ? 1e30 : t;
+}
+/* the top of the bridge or bank that carries this very road there: its line runs through here, and the same way */
+static int carried(const Line *l, double la, double lo, double e, double n, double *h)
+{
+  double z = ground(la, lo, 1) - 3, t; int k; V3 at, u = enu_at(la, lo).u;
+  for (k = 0; k < 60; k++, z += t + 2e-4) {
+    int i = slab_under(at = ecef(la, lo, z), u, &t); const Slab *s = &slabs[i]; Enu f; double x, y, ex, ey, m, d; if (i < 0) return 0;
+    if (s->kind > S_BANK || s->cls != l->cls || s->lanes != l->lanes) continue;
+    f = enu_at(s->lat, s->lon); at = vsub(at, ecef(s->lat, s->lon, s->msl)); x = vdot(at, f.e) - s->a[0]; y = vdot(at, f.n) - s->a[1]; ex = s->b[0] - s->a[0]; ey = s->b[1] - s->a[1]; m = hypot(ex, ey); d = fabs(ex * y - ey * x) / m;
+    if (d < .8 && (ex * e + ey * n) / (m * hypot(e, n)) > .96) { *h = z + t; return 1; }
+  }
+  return 0;
+}
+static void bridges_over(const int *no, int nno, double *tight, double *steep, double *high, double *raised)
+{
+  int i, j, k, m; double z, t, worst = 0; *tight = *high = *raised = *steep = 0;
+  for (i = 0; i < nlines; i++) {
+    const Line *l = &lines[i]; double was = 0, h; int ok = 0, up, wasup = 0; for (k = 0; k < nno; k++) ok |= has(l, no[k]);
+    if (l->cls || !l->lanes || !ok || l->la1 > 38.93 || l->la0 < 36.965 || l->lo0 < -77.75 || l->lo1 > -76.38 + (l->la0 > 37.6) || (l->la1 < 37.5 && l->lo0 < -77.36)) continue;
+    for (j = 0; j + 1 < l->n; j++) {
+      const double *p = l->pt + 2 * j; double e = (p[3] - p[1]) * m_per_lon(p[0]), n = (p[2] - p[0]) * m_per_lat(p[0]), len = hypot(e, n); int c = (int)(len / 5) + 1;
+      for (m = 0; m < c; m++) {
+        double la = p[0] + (p[2] - p[0]) * (m + .5) / c, lo = p[1] + (p[3] - p[1]) * (m + .5) / c, g = ground(la, lo, 1);
+        up = carried(l, la, lo, e, n, &h); if (!up) h = g; else h = fmax(h, g);
+        if (l->up && !up && len > 3 && getenv("PW_SHOW")) printf("       nothing carries %s at %.6f %.6f\n", line_names[l->name], la, lo);
+        if (up && wasup && len / c > 2) { double d = fabs(h - was) / (len / c); if (d > .12) *steep += len / c; if (d > worst) { worst = d; if (getenv("PW_SHOW")) printf("       %s climbs %.2f in 1 at %.6f %.6f\n", line_names[l->name], d, la, lo); } }
+        if (h > g + 1) *raised += len / c / 1e3;
+        *high = fmax(*high, h - g); was = h; wasup = up;
+        t = above(la, lo, h + 1, &z) + 1 - 1.45; if (t < 4.267) { *tight += len / c; if (getenv("PW_SHOW")) printf("       only %.2f m over %s at %.6f %.6f%s\n", t, line_names[l->name], la, lo, l->up ? ", itself on a bridge or a bank" : ""); }
+      }
+    }
+  }
+}
 static double top(double la, double lo)
 {
   double m = -1e9, kx = m_per_lon(la), ky = m_per_lat(la); int i, j;
@@ -120,6 +157,9 @@ int main(void)
   road("  and east", 37.79305, -80.21498, 36.78355, -76.39460, 298.6 * 1.609344, 3, 1, 64);
   road("all of I-95 in Virginia, north", 36.54471, -77.57636, 38.79268, -77.0421, 178.7 * 1.609344, 3, 1, 95);
   road("  and south", 38.79288, -77.04189, 36.54471, -77.57658, 178.7 * 1.609344, 3, 1, 95);
+  /* the bridges. A real interstate has 16 ft over it at the least, 14 where it is old, and climbs 6 in 100; this one fails that where the map leaves no room for a ramp */
+  { static const int no[] = { 664, 64, 95, 395 }; double tight, steep, high, up; bridges_over(no, 4, &tight, &steep, &high, &up);
+    near("how much of the interstate has under 14 ft over it, m", tight, 0, 60); near("how much of it climbs over 12 in 100, m", steep, 0, 600); near("the highest it stands, m", high, 30, 5); near("how much of it is over a metre up, km", up, 135, 10); }
   printf("%d of %d right\n", n - bad, n);
   return bad != 0;
 }

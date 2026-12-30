@@ -8,7 +8,7 @@
     v/bin/python tools/bake.py mountains              the ranges on the far side
     v/bin/python tools/bake.py mountain NAME LAT0 LAT1 LON0 LON1 PER_DEGREE
                                                       any other box, where the ground is steep
-    v/bin/python tools/bake.py roads | buildings      vectors only (roads: some 6 minutes the first time, and 8 GB to look through)
+    v/bin/python tools/bake.py roads | buildings      vectors only (roads and the bridges near the interstate: some 10 minutes the first time, and 8 GB to look through)
 
 pathwire loads every data/*.pwl it finds and the finest one under a point
 wins, so baking a new box is all it takes to sharpen a place.
@@ -277,14 +277,16 @@ def world():
 
 # ---------------------------------------------------------------- roads and rivers: data/lines.pwv
 # classes: 0 motorway 1 trunk 2 primary 3 secondary 4 tertiary 5 street 6 river 7 state line 8 county line 9 rail
-def overture(theme, typ, box, cols, f=None):
+def overture(theme, typ, box, cols, f=None, near=None):               # near: only what touches this shape
     import pyarrow.dataset as ds, pyarrow.fs as pf, pyarrow.compute as pc
     fs = pf.S3FileSystem(anonymous=True, region='us-west-2', proxy_options=os.environ.get('HTTPS_PROXY') or None, tls_ca_file_path=os.environ.get('SSL_CERT_FILE') or None)
     d = ds.dataset('%s/theme=%s/type=%s/' % (OVERTURE, theme, typ), filesystem=fs, format='parquet')
     b = lambda k: pc.field('bbox', k)
     g = (b('xmin') < box[3]) & (b('xmax') > box[2]) & (b('ymin') < box[1]) & (b('ymax') > box[0])
     r = []
-    for b in d.scanner(columns=cols, filter=g if f is None else g & f, batch_readahead=4, fragment_readahead=16).to_batches(): r += b.to_pylist()
+    for b in d.scanner(columns=cols, filter=g if f is None else g & f, batch_readahead=4, fragment_readahead=16).to_batches():
+        if near is not None and len(b): import shapely; b = b.take(np.flatnonzero(shapely.intersects(near, shapely.from_wkb(b.column('geometry').to_numpy(zero_copy_only=False)))))
+        r += b.to_pylist()
     return r
 
 # ---------------------------------------------------------------- tags of single ways, out of the whole planet
@@ -392,18 +394,18 @@ def title(routes, names, ref=''):
 
 def way_ids(r): return [(int(x['record_id'][1:].split('@')[0]), x['between']) for x in r['sources'] or [] if (x.get('record_id') or '')[:1] == 'w']
 
-def pieces(r):
-    """A road cut wherever its number, its lanes or its standing change: points, routes, flags and the way it came from."""
+def pieces(r, also=()):
+    """A road cut wherever its number, its lanes or its standing change, and at `also`: points, routes, flags, the way it came from and where along it is."""
     import shapely.wkb
     q = np.asarray(shapely.wkb.loads(r['geometry']).coords)[:, :2]; ways = way_ids(r)
     s = np.concatenate([[0], np.cumsum(np.hypot(np.diff(q[:, 0]) * np.cos(np.radians(q[0, 1])), np.diff(q[:, 1])))]); total = s[-1] * 111000; s /= s[-1]
-    cut = sorted({0., 1.} | {k for b in [x['between'] for x in (r['routes'] or []) + (r['road_flags'] or [])] + [b for _, b in ways] for k in b or []})
+    cut = sorted({0., 1.} | {k for b in [x['between'] for x in (r['routes'] or []) + (r['road_flags'] or [])] + [b for _, b in ways] + [also] for k in b or []})
     near = lambda k: s[abs(s - k).argmin()] if abs(s - k).min() * total < 1.5 else k      # cuts are at corners; where along is only good to a metre
     cut = sorted({near(k) for k in cut}); at = lambda k: np.array([np.interp(k, s, q[:, 0]), np.interp(k, s, q[:, 1])])
     for a, b in zip(cut, cut[1:]):
         m = (a + b) / 2; on = lambda x: not x or x[0] <= m <= x[1]
         yield (np.vstack([at(a), q[(s > a) & (s < b)], at(b)]), [x for x in r['routes'] or [] if on(x['between'])],
-               {v for x in r['road_flags'] or [] if on(x['between']) for v in x['values']}, next((i for i, x in ways if on(x)), 0))
+               {v for x in r['road_flags'] or [] if on(x['between']) for v in x['values']}, next((i for i, x in ways if on(x)), 0), m)
 
 def tags_of(got):
     """way id -> its tags, for the interstates in WHOLE and every ramp and express lane within some 400 m of them"""
@@ -414,6 +416,39 @@ def tags_of(got):
     tags = cached(('ways', PLANET, ids), lambda: way_tags(ids))
     print('  lanes known for %d of %d ways' % (sum('lanes' in t for t in tags.values()), len(ids)), flush=True)
     return tags
+
+RANK = {'motorway': 0, 'trunk': 1, 'primary': 2, 'secondary': 3, 'tertiary': 4, 'residential': 5, 'unclassified': 5, 'living_street': 5, 'service': 5, 'standard_gauge': 9, 'subway': 9}
+def lanes_of(r, flags, t):                                         # a motorway's lanes, and is it a ramp
+    ramp = r['subclass'] == 'link' or 'is_link' in flags; n = re.match(r'[1-9]\d*', t.get('lanes', '')); return min(15, int(n[0])) if n else 1 if ramp else 2, int(ramp)
+
+def network(got):
+    """every road and railway within some 400 m of the way from the shipyard to DC, and of the motorways beside it"""
+    import shapely, shapely.wkb, pyarrow.compute as pc
+    mw = [r for r in got if r['class'] == 'motorway']; g = np.array([shapely.wkb.loads(r['geometry']) for r in mw]); x, y = shapely.get_coordinates(shapely.centroid(g)).T
+    way = np.array([bool((numbers(r, 'US:I') | numbers(r, 'US:I:Express')) & {64, 95, 395, 664}) for r in mw]) & shapely.intersects(g, shapely.box(-77.75, 36.93, -76.10, 38.93)) \
+        & (y > 36.965) & ((y > 37.52) | (y < 37.62) & (x < -76.37) & (x > -77.52) & ((x > -77.36) | (y > 37.525)))
+    about = lambda k, m: shapely.union_all(shapely.buffer(shapely.simplify(g[k], 1e-4), m, quad_segs=3))
+    b = about(way, .006); shapely.prepare(b); by = about(shapely.intersects(b, g) | way, .004); shapely.prepare(by); x0, y0, x1, y1 = by.bounds
+    def fetch():
+        rs = overture('transportation', 'segment', (y0, y1, x0, x1), ['id', 'class', 'subclass', 'names', 'routes', 'road_flags', 'rail_flags', 'level_rules', 'sources', 'connectors', 'geometry'], pc.field('class').isin(list(RANK)), by)
+        return [r for r in rs if r['class'] != 'service' or any('is_bridge' in f['values'] for f in r['road_flags'] or [])]
+    return cached(('network', 1, [round(x, 4) for x in by.bounds]), fetch), by
+
+def raised(got, tags):
+    """data/decks.pwd: the bridges near the interstate and the banks up to them. Returns the roads there, where each is off the ground, which cross another, and how near is near."""
+    import shapely.wkb, decks
+    rows, by = network(got); open_ = lambda r: r['class'] != 'motorway' or numbers(r, 'US:I') or not any('is_under_construction' in f['values'] for f in r['road_flags'] or [])
+    rows = [r for r in rows if open_(r)]
+    def cuts(r):
+        q = np.asarray(shapely.wkb.loads(r['geometry']).coords)[:, :2]; s = np.r_[0, np.cumsum(np.hypot(np.diff(q[:, 0]) * np.cos(np.radians(q[0, 1])), np.diff(q[:, 1])))]; total = s[-1] * 111000; s /= s[-1]
+        ways, fl, lv, m0 = way_ids(r), (r['road_flags'] or []) + (r['rail_flags'] or []), r['level_rules'] or [], r['class'] == 'motorway'; out = []
+        cut = sorted({0., 1.} | {k for b in [x['between'] for x in fl + lv] + ([b for _, b in ways] if m0 else []) for k in b or []})
+        for a, b in zip(cut, cut[1:]):
+            m = (a + b) / 2; on = lambda x: not x or x[0] <= m <= x[1]; f = {v for x in fl if on(x['between']) for v in x['values']}
+            out.append((b, *(lanes_of(r, f, tags.get(next((i for i, x in ways if on(x)), 0), {})) if m0 else (0, int(r['subclass'] == 'link'))), f, next((x['value'] for x in lv if on(x['between'])), 0)))
+        return q, s, total, out
+    ground = decks.Ground(OUT); roads = decks.build(rows, cuts, RANK); S = decks.solve(rows, roads, ground, lambda *a: print(*a, flush=True)); out, piers, parts = decks.runs(roads, S, ground)
+    decks.write(os.path.join(OUT, 'decks.pwd'), out, piers); return rows, parts, {rows[k]['id'] for i, _, j, _ in S['cross'] for k in (i, j)}, by
 
 def old_lines(classes):                                            # what lines.pwv has already, as it is
     fn = os.path.join(OUT, 'lines.pwv')
@@ -427,27 +462,33 @@ def old_lines(classes):                                            # what lines.
     return out
 
 def lines():
-    """A line's class is in the low byte. Above it, for motorways: 4 bits of how many lanes and 1 for a ramp.
+    """A line's class is in the low byte. Above it: 4 bits of how many lanes and 1 for a ramp, for motorways, and 1 for what is
+    on a bridge or a bank, and so is in decks.pwd too.
     Such a line runs the way the traffic does and is one carriageway; the others are the whole road."""
     import shapely, shapely.wkb, pyarrow.compute as pc
     from shapely.geometry import shape, box
-    rank = {'motorway': 0, 'trunk': 1, 'primary': 2, 'secondary': 3, 'tertiary': 4, 'residential': 5, 'unclassified': 5, 'living_street': 5}
     want = [(STATES, ['motorway', 'trunk']), (CORR, ['primary', 'secondary'])] + [(b, ['tertiary', 'residential', 'unclassified', 'living_street']) for b in LOCAL]
     got, seen, groups = [], set(), {}
     for w in want:
         rs = cached(('roads', w), lambda: overture('transportation', 'segment', w[0], ['id', 'class', 'subclass', 'names', 'routes', 'road_flags', 'sources', 'geometry'], (pc.field('subtype') == 'road') & pc.field('class').isin(w[1])))
         print('  %d segments %s' % (len(rs), w[1]), flush=True)
         got += [r for r in rs if not (r['id'] in seen or seen.add(r['id']))]
-    tags = tags_of(got)
+    tags = tags_of(got); near, up, cross, by = raised(got, tags)
+    got += [r for r in near if r['id'] not in seen and (RANK[r['class']] != 5 or up.get(r['id']) or r['id'] in cross)]
     for r in got:
+        u = up.get(r['id'], []); high = lambda m: any(a <= m <= b for a, b in u) << 13
         if r['class'] != 'motorway':
-            groups.setdefault((rank[r['class']], title(r['routes'] or [], r['names'])), []).append(shapely.wkb.loads(r['geometry'])); continue
-        for q, rt, flags, way in pieces(r):
-            t = tags.get(way, {}); ramp = r['subclass'] == 'link' or 'is_link' in flags
+            hide = {'is_tunnel', 'is_abandoned', 'is_disused', 'is_under_construction'} & {v for x in r.get('rail_flags') or [] for v in x['values']}
+            if not hide:
+                for q, _, _, _, m in pieces(r, [k for b in u for k in b]) if u else [(np.asarray(shapely.wkb.loads(r['geometry']).coords)[:, :2], 0, 0, 0, 0)]:
+                    groups.setdefault((RANK[r['class']] | high(m), title(r['routes'] or [], r['names'])), []).append(shapely.LineString(q))
+            continue
+        for q, rt, flags, way, m in pieces(r, [k for b in u for k in b]):
+            t = tags.get(way, {})
             if ('is_under_construction' in flags or t.get('highway') == 'construction') and not numbers({'routes': rt}, 'US:I'): continue     # not open yet
-            n = re.match(r'[1-9]\d*', t.get('lanes', '')); n = min(15, int(n[0])) if n else 1 if ramp else 2
+            n, ramp = lanes_of(r, flags, t)
             q = np.round(q * 1e6); q = q[np.concatenate([[True], (np.diff(q, axis=0) != 0).any(1)])]
-            if len(q) > 1: groups.setdefault((0 | n << 8 | ramp << 12, title(rt, r['names'], '' if ramp else t.get('ref', ''))), []).append(shapely.LineString(q * 1e-6))
+            if len(q) > 1: groups.setdefault((0 | n << 8 | ramp << 12 | high(m), title(rt, r['names'], '' if ramp else t.get('ref', ''))), []).append(shapely.LineString(q * 1e-6))
     keep = []
     if os.path.isdir(NE):
         st = box(STATES[2], STATES[0], STATES[3], STATES[1])
@@ -463,7 +504,7 @@ def lines():
         if (8, '') in groups: groups[(8, '')] = [shapely.unary_union(groups[(8, '')])]
     else: keep = old_lines({6, 7, 8}); print('  no Natural Earth in %s: keeping the %d rivers and borders there are' % (NE, len(keep)))
     names, blob, npt, nl = {'': 0}, [], 0, 0
-    tol = {0: 1e-5, 1: 1e-5, 2: 1.5e-5, 3: 2e-5, 4: 2e-5, 5: 2e-5, 6: 1e-4, 7: 1e-4, 8: 1e-4}
+    tol = {0: 1e-5, 1: 1e-5, 2: 1.5e-5, 3: 2e-5, 4: 2e-5, 5: 2e-5, 6: 1e-4, 7: 1e-4, 8: 1e-4, 9: 2e-5}
     def put(c, nm, q):
         nonlocal npt, nl
         i = names.setdefault(nm[:47], len(names))
@@ -473,7 +514,7 @@ def lines():
         g = [x for y in gs for x in (y.geoms if hasattr(y, 'geoms') else [y])]
         g = shapely.line_merge(shapely.MultiLineString(g), directed=True) if c & 255 == 0 else shapely.line_merge(shapely.union_all(g))
         for l in (g.geoms if hasattr(g, 'geoms') else [g]):
-            q = np.round(np.asarray(l.simplify(tol[c & 255]).coords)[:, :2] * 1e6).astype(np.int64)
+            q = np.round(np.asarray(l.simplify(3e-6 if c & 255 != 6 and by.intersects(l) else tol[c & 255]).coords)[:, :2] * 1e6).astype(np.int64)
             if len(q) > 1: put(c, nm, q)
     for c, nm, q in keep: put(c, nm, q)
     nb = b''.join(n.encode('ascii', 'replace') + b'\0' for n in names)

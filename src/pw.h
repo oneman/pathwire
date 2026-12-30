@@ -76,18 +76,31 @@ typedef struct {
   double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
   void *mip[16]; int mw[16], mh[16];
 } Layer;
-typedef struct { int cls, name, n, lanes, ramp; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does */
+typedef struct { int cls, name, n, lanes, ramp, up; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does; up: it is on a bridge or a bank, see Slab */
 typedef struct {                         /* a building: a footprint and a height */
   const char *name;
   int nring, n, ntri; int *ring; float *pt; unsigned short *tri;   /* east north pairs about the middle */
   double lat, lon, h, r; float base; V3 at; Enu f; int hide;
 } Block;
 typedef struct { V3 lo, hi; int kid, n; } Node;  /* n > 0: leaf of n blocks from kid */
+/* A piece of a bridge, or of the bank up to one: a six sided block. Corners are metres east, north and up from its
+   place, 0-3 the top going anticlockwise from above (the right side of the road at its start, then at its end), 4-7
+   the bottom under them. Neighbours have the same corners. On a deck or a bank the top is road, a to b its line. */
+enum { S_DECK, S_BANK, S_RAIL, S_PIER };
+typedef struct {
+  double lat, lon, msl; float c[8][3], a[2], b[2], s0, left, right; short kind, cls, lanes, ramp;
+  int skip;                              /* 1 << side for the sides nothing can see: 0 right 1 end 2 left 3 start 4 bottom 5 top */
+  V3 mid; float r; int of;               /* a ball round it, earth-fixed; which bridge it is part of */
+} Slab;
+typedef struct { int first, n; double lat, lon, msl, r; V3 at, mid; Enu f; } Bridge;   /* slabs one after another, all with the same place */
 
 enum { MAXLAYER = 256 };
 extern Layer layers[MAXLAYER]; extern int nlayers;
 extern Line *lines; extern int nlines; extern const char **line_names;
 extern Block *blocks; extern int nblocks; extern Node *nodes; extern int *block_order;
+int    slab_under(V3 at, V3 way, double *t);         /* the nearest top a ray from at meets, t of its way along; -1 none */
+int    deck_top(double lat, double lon, double *h, V3 *n);   /* how high the topmost road on a bridge or a bank is there, and which way it faces; 0 = none */
+extern Slab *slabs; extern int nslabs; extern Bridge *bridges; extern int nbridges; extern Node *slab_nodes; extern int *slab_order;
 int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
 double water_at(double lat, double lon, double res);   /* 0..1 */
@@ -162,7 +175,7 @@ typedef struct {                             /* one frame's view, worked out fro
   int w, h; V3 sun; double sunaz, sunel; Enu enu;
 } View;
 extern View view;
-typedef struct { int kind, i; double lat, lon, alt, dist; V3 rel; } Pick;   /* kind 0 sky 1 ground 2 entity 3 block */
+typedef struct { int kind, i; double lat, lon, alt, dist; V3 rel; } Pick;   /* kind 0 sky 1 ground 2 entity 3 block 4 bridge */
 void render_start(int threads);
 void view_set(int w, int h);
 int  render(uint32_t *out, int w, int h, int stride, int reset);  /* returns samples so far */
@@ -200,6 +213,7 @@ int  ent_top(const Ent *e, double lat, double lon, double *h, V3 *n);    /* how 
 int  roof_top(double lat, double lon, double *h);                        /* the same for the plain buildings */
 void lay(Ent *e);                                                        /* e has just been put at the cursor: rest it on what is there */
 int  slide(int i, double x0, double y0, double x1, double y1);           /* move ents[i] as far as the cursor went, over what is under it */
+void set_down(Ent *e);  int slide_over(int i, double x0, double y0, double x1, double y1);      /* the same two, on bridges as well */
 
 /* ---- keep.c: what you place stays ---- */
 typedef struct Base Base;
