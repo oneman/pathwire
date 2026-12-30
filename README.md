@@ -54,6 +54,22 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 
 While you move, sharpness gives way to speed if the machine needs it, and comes back when you stop. `set fast 0` never lets it.
 
+### Straight from the devices
+
+A gamepad works, and a drag that turns you is not stopped by the edge of the screen, once pathwire may read them from `/dev/hidraw*`. That is root's alone at first. `devices` in the console lists what is plugged in and prints the udev lines that let you read exactly those.
+
+| gamepad | |
+|---|---|
+| sticks | left glides, right turns and tilts |
+| triggers | right nearer, left farther |
+| buttons 5 and 6 (shoulders) | down, up |
+| buttons 1 to 4 | fly, go to what is selected, sun as it is now, select the next |
+| cross | up and down: in and out. Left and right: the sun |
+
+`bind pad1 ...` changes a button, as `bind` does for keys. An Xbox pad on a cable does not speak hid and is not seen; over Bluetooth it is.
+
+The keyboard can be read this way too, but then so can any program you run read what you type on it, so its line comes with a warning and you lose little without it. pathwire takes only the keys that move you from there, only while its window has the keyboard; everything typed comes from the window. `set hidraw 0` turns all of it off.
+
 ## The picture
 
 Every pixel is a ray sent out to see what it meets, a second one to the sun, and a third off whatever it met to find the light that comes from everywhere else. Shadows, the shade under a bus, a reflection in its windows and the colour of the sky are all that same light. Nothing is painted in to look like them.
@@ -125,8 +141,8 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
     src/trees.c   where trees stand      src/con.c     console and labels
-    src/main.c    the window: xcb
+    src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
 
 ## Not yet
 
-Sound (pipewire), reading the keyboard and mouse straight from hidraw, and a wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`.
+Sound (pipewire), and a wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`.

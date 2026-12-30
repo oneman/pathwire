@@ -7,7 +7,7 @@ CFLAGS ?= -O3 -march=native
 FLAGS = -std=gnu11 -fno-math-errno -Wall -Wextra -Wno-format-truncation -Wno-misleading-indentation $$(pkg-config --cflags xcb xcb-shm)
 LIBS = $$(pkg-config --libs xcb xcb-shm) -lgmp -lz -lm -lpthread
 .DEFAULT_GOAL = pathwire
-OBJ = main.o cmd.o con.o render.o rt.o trees.o ent.o touch.o keep.o data.o geo.o units.o png.o
+OBJ = main.o hid.o cmd.o con.o render.o rt.o trees.o ent.o touch.o keep.o data.o geo.o units.o png.o
 # ray tracing on the graphics card, when Vulkan's headers and glslangValidator are here to build it with
 ifeq ($(shell pkg-config --exists vulkan && command -v glslangValidator >/dev/null && echo yes),yes)
 FLAGS += -DPW_VULKAN -Iobj
@@ -19,7 +19,7 @@ SHADERS = TRACE TIME SMOOTH MIX HOLD SHOW LUTS
 pathwire: $(OBJ:%=obj/%)
 	$(CC) $(CFLAGS) -o $@ $^ $(LIBS)
 
-obj/%.o: src/%.c src/pw.h src/font.h src/gui_font.h src/letters.h src/keys.h
+obj/%.o: src/%.c src/pw.h src/font.h src/gui_font.h src/letters.h src/keys.h src/hid.h
 	@mkdir -p obj
 	$(CC) $(CFLAGS) $(FLAGS) -c -o $@ $<
 
@@ -27,8 +27,8 @@ obj/world_spv.h: src/world.comp
 	@mkdir -p obj
 	set -e; for s in $(SHADERS); do glslangValidator -V --target-env vulkan1.2 -D$$s --vn SPV_$$s -o obj/$$s.h src/world.comp >obj/$$s.log || { cat obj/$$s.log; exit 1; }; done; cat $(SHADERS:%=obj/%.h) > $@
 
-obj/check: tools/check.c obj/geo.o obj/units.o obj/data.o src/pw.h
-	$(CC) $(CFLAGS) $(FLAGS) -Isrc -o $@ tools/check.c obj/geo.o obj/units.o obj/data.o $(LIBS)
+obj/check: tools/check.c obj/geo.o obj/units.o obj/data.o obj/hid.o src/pw.h src/hid.h
+	$(CC) $(CFLAGS) $(FLAGS) -Isrc -o $@ tools/check.c obj/geo.o obj/units.o obj/data.o obj/hid.o $(LIBS)
 
 # the numbers: lengths, the size of the earth, distances, the sun
 check: obj/check pathwire

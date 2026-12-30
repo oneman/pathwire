@@ -216,7 +216,7 @@ Base *keep_which(void);  void keep_use(Base *b);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
@@ -229,6 +229,7 @@ void cmd(const char *line);             /* run one line, as if typed */
 void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int  cmd_file(const char *path);
 void cmd_key(const char *key, int down);
+int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */
 void cmd_frame(double dt);
 void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
 void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
