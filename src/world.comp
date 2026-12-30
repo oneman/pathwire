@@ -282,6 +282,9 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   s.up = normalize(mix(mix(p.up[0], p.up[1], uv.x), mix(p.up[2], p.up[3], uv.x), uv.y)); s.lift = p.my / float(M) * .05 + s.fp * .5; s.id = 1;
   fp = s.fp * (.6 + .4 / max(-dot(d, s.up), .15)); s.alt = 0.;
   wt = p.wet < 2. ? p.wet : sample_(p.wl, la, lo, fp, false); vec3 east = normalize(vec3(-s.up.y, s.up.x, 1e-9)), north = cross(s.up, east);
+  if (p.roof != 0 && p.wet > 1. && wt > .5 && fp < 40. && dot(s.p, s.p) < 2.5e9) {      // where a wood by the shore comes down over the water it is still wood
+    float z = dot(s.p, F.eyen); if (F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true) > 2.5 + p.my / float(M) * .03) wt = 0.;
+  }
   if (wt > .5) {
     float shoal = clamp((.8 - wt) * 2.2, 0., 1.) * (fp < 300. ? 1. : 0.); s.alb = mix(vec3(.006, .021, .030), vec3(.045, .075, .062), shoal) ; s.f0 = vec3(.02);
     if (plain) { s.n = s.up; s.rough = .3; } else s.n = waves(s.up, IX, IY, fp, s.rough);
