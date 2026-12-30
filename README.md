@@ -17,7 +17,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 ## Run it
 
-    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools
+    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools libpipewire-0.3-dev
     make
     ./pathwire
 
@@ -46,6 +46,7 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | shift + left drag | slide what is selected |
 | [ ], x, y, z | turn it, take it away, another like it, undo |
 | , . n | sun back and on a quarter hour, sun as it is now |
+| u | sound off and on |
 | m m | measure between two places |
 | click, tab | select |
 | \` (under escape) | the console |
@@ -79,6 +80,14 @@ Every pixel is a ray sent out to see what it meets, a second one to the sun, and
 * One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
 
 `set shadow 0`, `set trees 0` and `set air 0` take those away, and `set fullbright 1` all the light.
+
+## What you hear
+
+What there would be to hear where you are, worked out from what is there and played through PipeWire: wind in your ears, leaves, water at a shore, traffic on the big roads with single cars going by when you stand near, and crickets when the night is warm enough for them. It gets fainter with distance as it should, comes from the side it is on, and thins out with the air, so from space there is nothing.
+
+There are no recordings; `src/sound.c` makes all of it. How loud each thing is, is a sensible guess and not a measurement.
+
+`u` turns it off and on, `set sound .3` is quieter, and `set wind 12` is a windy day. `listen` says how many decibels of what there are, and `listen FILE.wav 20` records it. Anything can make a sound: `set shipyard sound hum` and `set shipyard loud 90`, in decibels a metre away.
 
 ## The console
 
@@ -142,7 +151,8 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
     src/trees.c   where trees stand      src/con.c     console and labels
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
+    src/sound.c   what you hear: pipewire
 
 ## Not yet
 
-Sound (pipewire), and a wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`.
+A wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`.

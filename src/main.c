@@ -175,9 +175,10 @@ int main(int argc, char **argv)
   if (batch) { rt_stop(); return 0; }
   if (!open_window()) return 1;
   if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
+  if (VAR(V_SOUND) > 0) sound_start();
   signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
-  hid_start(&RAW); cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
+  hid_start(&RAW); cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ if (!i) sound_stop(); rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
   for (last = now(); !quit; ) {
     xcb_generic_event_t *ev; double t = now(), dt; int show = 0;
     raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
@@ -205,6 +206,6 @@ int main(int argc, char **argv)
     present();
     if (trace) fprintf(stderr, "%.1f ms, %.1f drawing, %.1f of it pixels, sharpness -%d, %d new, %d patches, %d\n", (now() - t) * 1e3, render_ms, render_shade_ms, q, pending, render_patches, n);
   }
-  keep_now(0); xcb_disconnect(xc);
+  keep_now(0); sound_stop(); xcb_disconnect(xc);
   return 0;
 }

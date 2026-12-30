@@ -32,6 +32,7 @@ Var vars[] = {
   { "conscale", 0, 0, 6, "size of the letters, 0 picks one" }, { "glide", 1, 0, 5, "how softly movement starts and stops, 0 not at all" },
   { "trees", 1, 0, 1, "trees where the map says woods" },
   { "hidraw", 1, 0, 1, "read the keyboard, mouse and gamepad straight from the kernel, where that is allowed (see devices)" }, { "mouse", 1, .05, 20, "how far a drag turns you" },
+  { "sound", 1, 0, 1, "how loud, 0 is off" }, { "wind", 3, 0, 40, "metres a second, for what it sounds like" },
 };
 
 /* ------------------------------------------------------------------ words */
@@ -128,6 +129,7 @@ void world_text(char **out, size_t *n)
 }
 #define NUNDO 64
 static struct { char *t; Base *of; } undo_[NUNDO]; static int undo_n;         /* and which world it was */
+static int live;                                                             /* there is a window, and things glide in it */
 static void remember(void)
 {
   char *t; size_t n; if (depth || quiet) return;
@@ -194,6 +196,7 @@ CMD(set)
     if (argc == 2) { con_print("%s is %g  (%g to %g)  %s", vars[i].name, vars[i].v, vars[i].lo, vars[i].hi, vars[i].about); return; }
     if (!number(argv[2], &v)) { con_print("%s wants a number", argv[1]); return; }
     vars[i].v = clampd(v, vars[i].lo, vars[i].hi); dirty = 1;
+    if (i == V_SOUND && live && vars[i].v > 0) sound_start();
     if (i == V_HIDRAW) { hid_again(); if (!vars[i].v) hid_focus(0); }
     if (i == V_GRID && vars[i].v == 2) { grid_lat = mpf_get_d(cam.at.lat); grid_lon = mpf_get_d(cam.at.lon); }
     return;
@@ -320,7 +323,7 @@ static void shift(double e, double n)                                        /* 
 /* ---- gliding. What is asked for by the mouse is owed, and paid off a part each frame, so everything starts and
    stops softly and still ends exactly where it was told to. Keys that are held push toward a speed instead. The speed
    is in screens a second, so it is a crawl beside a ruler and a continent a second from space. */
-int boost; static int live;
+int boost;
 static struct { double r, f, az, tilt, zoom, zx, zy, ala, alo, aup; int anchor; double vr, vf, cr, cf, coast, h[4]; } owe;
 static struct { int on; double t, T, D, w0, w1, r0, S, up0, up1, az0, daz, tilt0, tilt1; V3 p, q; Geo to; double dist; } fl;
 void cmd_live(void) { live = 1; }
@@ -553,6 +556,11 @@ CMD(exec) { NEED(2, "exec FILE     do the commands in it, on top of what is here
 static const char *const HELD[] = { "forward", "back", "left", "right", "turnleft", "turnright", "tiltup", "tiltdown", "in", "out", "rise", "sink" };
 static double held[12], pushed[5];
 CMD(stick) { int i; for (i = 0; i < 5; i++) pushed[i] = i + 1 < argc ? clampd(atof(argv[i + 1]), -1, 1) : 0; dirty = 1; }
+CMD(listen)
+{
+  if (argc < 2) { sound_say(); con_print("sound is %s", sound_state()); return; }
+  view_set(win_w, win_h); sound_hear(1); if (sound_wav(argv[1], argc > 2 ? clampd(atof(argv[2]), .1, 600) : 10)) con_print("wrote %s", argv[1]); else con_print("cannot write %s", argv[1]);
+}
 CMD(devices) { (void)argc; (void)argv; hid_list(con_print); }
 CMD(help);
 static const struct { const char *n; void (*f)(int, char **); const char *about; } CMDS[] = {
@@ -564,6 +572,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
   { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
   { "stick", c_stick, "RIGHT FORWARD TURN TILT NEARER   -1 to 1: a gamepad's sticks, until told otherwise" }, { "devices", c_devices, "keyboards, mice and gamepads on hidraw, and how to be let to read them" },
+  { "listen", c_listen, "[FILE.wav [SECONDS]]   how loud what is, or a recording of it" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
   { "save", c_save, "[FILE]   the whole world in one file" }, { "load", c_load, "FILE" }, { "keep", c_keep, "write down what was placed; the window does it by itself" }, { "revert", c_revert, "the world as it came, without what was placed" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
@@ -639,6 +648,7 @@ void cmd_frame(double dt)
     if (!was || !G) cam.ground = g; else if (fabs(d) > h * 2e-4) { cam.ground += d * (1 - exp(-dt / (.12 * G))); dirty = 1; } else cam.ground = g;
     if (cam.walk && cam.ground + cam.up < g + fmin(cam.up, 1.7) * .5) cam.ground = g + fmin(cam.up, 1.7) * .5 - cam.up;
     was = cam.glide = 1; }
+  sound_hear(dt);
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
 }
 
@@ -656,7 +666,7 @@ int cmd_complete(const char *s, char *out, size_t n)
 void cmd_start(void)
 {
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
-    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
+    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select",
     "pad1 fly", "pad2 goto .", "pad3 sun now", "pad4 select next", "pad5 +sink", "pad6 +rise", "pad10 goto shipyard 9km 20 55", "padleft sun -15m", "padright sun +15m", "padup +in", "paddown +out" };
   size_t i; const char *r = getenv("PATHWIRE");

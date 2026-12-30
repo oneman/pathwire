@@ -1,18 +1,23 @@
 # pathwire: needs a C compiler, libgmp, zlib, libxcb and libxcb-shm, and Vulkan and glslang for ray tracing.
-#   Debian/Ubuntu  apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools
-#   Arch           pacman -S gcc make pkgconf gmp zlib libxcb vulkan-headers vulkan-icd-loader glslang
-#   Fedora         dnf install gcc make pkgconf gmp-devel zlib-devel libxcb-devel vulkan-headers vulkan-loader-devel glslang
+#   Debian/Ubuntu  apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools libpipewire-0.3-dev
+#   Arch           pacman -S gcc make pkgconf gmp zlib libxcb vulkan-headers vulkan-icd-loader glslang pipewire
+#   Fedora         dnf install gcc make pkgconf gmp-devel zlib-devel libxcb-devel vulkan-headers vulkan-loader-devel glslang pipewire-devel
 CC ?= cc
 CFLAGS ?= -O3 -march=native
 FLAGS = -std=gnu11 -fno-math-errno -Wall -Wextra -Wno-format-truncation -Wno-misleading-indentation $$(pkg-config --cflags xcb xcb-shm)
 LIBS = $$(pkg-config --libs xcb xcb-shm) -lgmp -lz -lm -lpthread
 .DEFAULT_GOAL = pathwire
-OBJ = main.o hid.o cmd.o con.o render.o rt.o trees.o ent.o touch.o keep.o data.o geo.o units.o png.o
+OBJ = main.o hid.o sound.o cmd.o con.o render.o rt.o trees.o ent.o touch.o keep.o data.o geo.o units.o png.o
 # ray tracing on the graphics card, when Vulkan's headers and glslangValidator are here to build it with
 ifeq ($(shell pkg-config --exists vulkan && command -v glslangValidator >/dev/null && echo yes),yes)
 FLAGS += -DPW_VULKAN -Iobj
 LIBS += -lvulkan
 obj/rt.o: obj/world_spv.h
+endif
+# sound, when PipeWire's headers are here
+ifeq ($(shell pkg-config --exists libpipewire-0.3 && echo yes),yes)
+obj/sound.o: FLAGS += -DPW_PIPEWIRE $$(pkg-config --cflags libpipewire-0.3)
+LIBS += $$(pkg-config --libs libpipewire-0.3)
 endif
 SHADERS = TRACE TIME SMOOTH MIX HOLD SHOW LUTS
 

@@ -216,7 +216,7 @@ Base *keep_which(void);  void keep_use(Base *b);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
@@ -245,6 +245,13 @@ void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */
 void con_page(int d);
 void con_draw(uint32_t *fb, int w, int h);
 void hud_draw(uint32_t *fb, int w, int h, int samples);
+
+/* ---- sound.c: what you would hear where the eye is ---- */
+int  sound_start(void);  void sound_stop(void);          /* the player, PipeWire; 0: there is none */
+void sound_hear(double dt);                              /* look round and set how loud each kind of thing is */
+void sound_make(float *lr, int n);                       /* n samples, left and right */
+int  sound_wav(const char *path, double secs);
+void sound_say(void);  const char *sound_state(void);
 
 /* ---- png.c ---- */
 int png_write(const char *path, const uint32_t *px, int w, int h);
