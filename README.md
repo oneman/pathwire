@@ -25,18 +25,26 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 ## Get about
 
+Everything glides. It starts and stops softly, a drag coasts on after you let go, and the speed fits your height: a crawl beside a ruler, a continent a second from space. Going to a place is a flight there. You can go right round the earth in any direction, over the poles too.
+
 | | |
 |---|---|
-| wheel | zoom, to and from what is under the cursor |
+| wheel | nearer and farther, to and from what is under the cursor |
 | left drag, right drag | slide the earth, turn round |
+| w a s d or the arrows | glide; hold shift to go faster |
+| q e, r v | turn, tilt |
+| space c | up, down |
+| **f** | fly: be somewhere and look out. w goes where you look, drag to look. f again to stop |
+| 1 2 3 4 5 0 | fly to the yard, the shipyard, Williamsburg, Washington, Virginia, the whole earth |
 | shift + left drag | slide what is selected |
-| w a s d, q e, r v, = - | move, turn, tilt, in and out |
-| 1 2 3 4 5 0 | the yard, the shipyard, Williamsburg, Washington, Virginia, the earth |
 | , . n | sun back and on a quarter hour, sun as it is now |
 | m m | measure between two places |
-| f | stand on the ground and walk |
 | click, tab | select |
 | \` (under escape) | the console |
+
+`walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
+
+While you move, sharpness gives way to speed if the machine needs it, and comes back when you stop. `set fast 0` never lets it.
 
 ## The console
 

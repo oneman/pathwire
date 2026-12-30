@@ -141,7 +141,8 @@ void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, con
 /* ---- render.c ---- */
 typedef struct {
   Geo at; double up, dist, az, tilt, fov;    /* what is looked at, how far above the ground it is, and from where */
-  int walk;                                  /* standing at `at`, looking az, tilt */
+  int walk;                                  /* the eye is at `at`, up above it, looking az, tilt */
+  int glide; double ground;                  /* glide: use this for the height of the ground there, not the bumps themselves */
 } Cam;
 extern Cam cam;
 typedef struct {                             /* one frame's view, worked out from cam */
@@ -153,14 +154,18 @@ typedef struct { int kind, i; double lat, lon, alt, dist; V3 rel; } Pick;   /* k
 void render_start(int threads);
 void view_set(int w, int h);
 int  render(uint32_t *out, int w, int h, int stride, int reset);  /* returns samples so far */
+void render_fast(uint32_t *out, int w, int h, int stride, int less, double ms);
+double render_less_cost(int from, int to);
+int  render_holes(void);
+int  render_slow(uint32_t *out, int w, int h, int stride, int reset, double ms);
 int  pick(double x, double y, int w, int h, Pick *p);   /* window pixels, last frame */
 int  project(V3 rel, double *x, double *y);             /* eye-relative to view pixels; 0 = behind */
 void ground_changed(void);
-extern double render_ms; extern int render_tris, render_patches;
+extern double render_ms, render_shade_ms; extern int render_tris, render_patches, render_pending;
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
@@ -174,6 +179,9 @@ void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int  cmd_file(const char *path);
 void cmd_key(const char *key, int down);
 void cmd_frame(double dt);
+void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
+void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
+extern int boost;                       /* shift is held: go faster */
 int  cmd_complete(const char *s, char *out, size_t n);
 void world_text(char **out, size_t *n);
 extern int con_open;

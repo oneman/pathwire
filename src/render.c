@@ -21,7 +21,7 @@
 #include "font.h"
 #include "pw.h"
 
-Cam cam; View view; double render_ms;  int render_tris, render_patches;
+Cam cam; View view; double render_ms, render_shade_ms;  int render_tris, render_patches;
 
 /* ------------------------------------------------------------------ threads */
 #define MAXT 64
@@ -97,7 +97,7 @@ void view_set(int w, int h)
   View *v = &view; Geo g; Enu e; V3 H, off; double a, t = cam.tilt * RAD, la, lo; static int up;
   if (!up) { fix_init(&v->eye); fix_init(&v->focus); up = 1; }
   geo_init(&g); geo_set(&g, &cam.at); la = mpf_get_d(g.lat); lo = mpf_get_d(g.lon);
-  a = ground(la, lo, .01); mpf_set_d(g.alt, a + cam.up); fix_of_geo(&v->focus, &g); geo_free(&g);
+  a = cam.glide ? cam.ground : ground(la, lo, .01); mpf_set_d(g.alt, a + cam.up); fix_of_geo(&v->focus, &g); geo_free(&g);
   e = v->enu = enu_at(la, lo);
   H = vadd(vmul(e.n, cos(cam.az * RAD)), vmul(e.e, sin(cam.az * RAD)));
   v->f = vadd(vmul(H, sin(t)), vmul(e.u, -cos(t))); v->r = vcross(H, e.u); v->u = vcross(v->r, v->f);
@@ -135,7 +135,7 @@ typedef struct {
 #define MAXBAND 256
 typedef struct { Tri *t; int n, cap; int *bin[MAXBAND], nbin[MAXBAND], cbin[MAXBAND]; char pad[64]; } Bag;
 static Bag bag[MAXT];
-static float *zb; static uint32_t *ib; static float *acc; static int bw, bh, bcap; static int samples;
+static float *zb; static uint32_t *ib; static float *acc; static uint16_t *mk;   /* mk: 1 in shadow, 2 near enough for that edge to matter, 4 patterned, and from 8 up what kind of ground */ static int bw, bh, bcap; static int samples;
 #define BIAS (1 + 1.2 / view.fy)                        /* objects win over ground a pixel's width behind them */
 
 typedef struct { double x, y, z, u, v; } Vtx;           /* right, up, forward of the eye */
@@ -204,6 +204,10 @@ static void raster_band(int k, int tid)
       for (x = 0; x <= x1 - x0; x++) { float w = w0 + dw * x; int in = w > z[x0 + x]; z[x0 + x] = in ? w : z[x0 + x]; d[x0 + x] = in ? tag : d[x0 + x]; }
     }
   }
+  for (y = ya; y < yb; y++) {                                                /* a pixel that fell exactly between two patches takes after the one beside it */
+    uint32_t *d = ib + (size_t)y * bw; float *z = zb + (size_t)y * bw; int x;
+    for (x = 1; x < bw - 1; x++) if (d[x] == 0xffffffffu && d[x - 1] != 0xffffffffu && d[x + 1] != 0xffffffffu && bag[d[x - 1] >> 26].t[d[x - 1] & 0x3ffffff].kind == T_GROUND && bag[d[x + 1] >> 26].t[d[x + 1] & 0x3ffffff].kind == T_GROUND) { d[x] = d[x - 1]; z[x] = z[x - 1]; }
+  }
 }
 
 /* ------------------------------------------------------------------ the ground */
@@ -211,17 +215,19 @@ static void raster_band(int k, int tid)
 #define CELLS 20
 typedef struct { float x0, y0, x1, y1, s0, len; short cls, name; } Seg;     /* metres from the patch's middle */
 typedef struct {
-  int lev, ix, iy, built, used; double lat0, lon0, dla, dlo, mx, my;       /* south west corner, size, metres across */
+  int lev, ix, iy, built, used, want; double lat0, lon0, dla, dlo, mx, my;       /* south west corner, size, metres across */
   V3 mid; float p[(N + 1) * (N + 1)][3]; float skirt, rmax;
   Seg *seg; int nseg, *cell, cellat[CELLS * CELLS + 1];                     /* lines crossing each of CELLS x CELLS squares */
-  int ns, wet, litgen; V3 up[4]; float *slope; unsigned char *lit;          /* slope: (ns+1)^2 of east, north, height; wet 0 no, 1 all, 2 some; lit: LN+1 squared, sun over the hills */
+  int ns, wet, litgen, ln; V3 up[4]; float *slope; unsigned char *lit;      /* slope: (ns+1)^2 of east, north, height; wet 0 no, 1 all, 2 some; lit: (ln+1)^2, sun over the hills */
 } Patch;
 #define LN 32
+static void patch_light(Patch *p);
 static int sungen;                                                           /* goes up when the sun has moved or the hills have */
-#define NHASH 8192
-#define MAXPATCH 6000
+#define NHASH 65536                                                          /* far more than are ever kept, see patch_trim */
+#define MAXPATCH 20000
 static Patch *hash[NHASH]; static int npatch, frame;
-static Patch *show[MAXPATCH], *todo[MAXPATCH]; static int nshow, ntodo;
+static Patch *show[MAXPATCH], *todo[MAXPATCH], *want[MAXPATCH]; static int nshow, ntodo, nwant;
+static int build_all; int render_pending;                                    /* pending: ground still to come */
 /*                                   motorway trunk primary secondary tertiary street river state county rail */
 static const float LINE_HW[10] =   { 6.5f, 5.5f, 5.f, 4.2f, 3.6f, 3.2f, 12.f, 0, 0, 1.5f };     /* half as wide as it is, m */
 static const float LINE_PX[10] =   { 1.1f, .95f, .75f, .6f, .5f, .45f, .55f, .6f, .45f, .4f };   /* never thinner than this, pixels */
@@ -261,9 +267,9 @@ static void patch_lines(Patch *p)
   }
 }
 
-static void patch_build(int k, int t)
+static void patch_build(Patch *p)
 {
-  Patch *p = todo[k]; int i, j; double res = p->my / N, hlo = 1e9, hhi = -1e9; (void)t;
+  int i, j; double res = p->my / N, hlo = 1e9, hhi = -1e9;
   for (j = 0; j <= N; j++) for (i = 0; i <= N; i++) {
     double la = p->lat0 + p->dla * j / N, lo = p->lon0 + p->dlo * i / N, h = ground(la, lo, res); V3 q = vsub(ecef(la, lo, h), p->mid); float *f = p->p[j * (N + 1) + i];
     f[0] = q.x; f[1] = q.y; f[2] = q.z; hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001);
@@ -281,18 +287,22 @@ static void patch_build(int k, int t)
     p->wet = wm <= .01 ? 0 : wn >= .99 ? 1 : 2; free(h);
     for (i = 0; i < 4; i++) p->up[i] = enu_at(p->lat0 + p->dla * (i >> 1), p->lon0 + p->dlo * (i & 1)).u;
   }
+  patch_light(p);
   p->built = 1;
 }
+static void build_job(int k, int t) { (void)t; patch_build(todo[k]); }
 
 static float hills(double la, double lo, double h, double fp, double el, double az);
-static void patch_light(int k, int t)                                        /* where the hills let the sun through, for one patch */
+static void patch_light(Patch *p)                                            /* where the hills let the sun through, for one patch */
 {
-  Patch *p = show[k]; int i, j; double fp = p->my / 240; (void)t;
-  if (p->litgen == sungen || p->wet == 1 || fp < 3 || fp > 4000 || view.sunel <= 0) return;
-  if (!p->lit) p->lit = malloc((LN + 1) * (LN + 1));
-  for (j = 0; j <= LN; j++) for (i = 0; i <= LN; i++) { double la = p->lat0 + p->dla * j / LN, lo = p->lon0 + p->dlo * i / LN; p->lit[j * (LN + 1) + i] = 255 * clampd(hills(la, lo, ground(la, lo, fp), fp, view.sunel * RAD, view.sunaz * RAD), 0, 1); }
-  p->litgen = sungen;
+  int i, j, n; double fp = fmax(p->my / 240, 3), la = p->lat0 + p->dla / 2, lo = p->lon0 + p->dlo / 2, el, az; Enu f = enu_at(la, lo);
+  p->litgen = sungen; if (p->wet == 1 || fp > 4000) return;
+  if (!p->lit) { p->ln = p->my > 700 ? LN : 8; p->lit = malloc((p->ln + 1) * (p->ln + 1)); }
+  el = asin(clampd(vdot(view.sun, f.u), -1, 1)); az = atan2(vdot(view.sun, f.e), vdot(view.sun, f.n)); n = p->ln;
+  if (el <= 0) { memset(p->lit, 255, (n + 1) * (n + 1)); return; }
+  for (j = 0; j <= n; j++) for (i = 0; i <= n; i++) { la = p->lat0 + p->dla * j / n; lo = p->lon0 + p->dlo * i / n; p->lit[j * (n + 1) + i] = 255 * clampd(hills(la, lo, ground(la, lo, fp), fp, el, az), 0, 1); }
 }
+static void light_job(int k, int t) { (void)t; patch_light(todo[k]); }
 
 static Patch *patch_get(int lev, int ix, int iy)
 {
@@ -302,7 +312,6 @@ static Patch *patch_get(int lev, int ix, int iy)
     if (!p) break;
     if (p->lev == lev && p->ix == ix && p->iy == iy) { p->used = frame; return p; }
   }
-  if (npatch >= NHASH / 2) return NULL;
   p = calloc(1, sizeof *p); hash[h % NHASH] = p; npatch++;
   p->lev = lev; p->ix = ix; p->iy = iy; p->used = frame;
   p->dla = p->dlo = 45. / ldexp(1, lev); p->lat0 = -90 + iy * p->dla; p->lon0 = -180 + ix * p->dlo;
@@ -314,9 +323,9 @@ static void patch_free(Patch *p) { free(p->seg); free(p->cell); free(p->slope); 
 void ground_changed(void) { int i; for (i = 0; i < NHASH; i++) if (hash[i]) { patch_free(hash[i]); hash[i] = NULL; } npatch = 0; }
 static void patch_trim(void)                                                /* drop what has not been seen lately */
 {
-  static Patch *keep[NHASH]; int i, n = 0;
-  if (npatch < NHASH / 3) return;
-  for (i = 0; i < NHASH; i++) { if (hash[i]) { if (frame - hash[i]->used < 40) keep[n++] = hash[i]; else patch_free(hash[i]); } hash[i] = NULL; }
+  static Patch *keep[NHASH]; int i, n = 0, age = npatch > 12000 ? 1 : npatch > 6000 ? 10 : 60;
+  if (npatch < 2500 + 2 * nshow) return;
+  for (i = 0; i < NHASH; i++) { if (hash[i]) { if (frame - hash[i]->used <= age) keep[n++] = hash[i]; else patch_free(hash[i]); } hash[i] = NULL; }
   npatch = n;
   for (i = 0; i < n; i++) { unsigned h = (keep[i]->lev * 73856093u ^ keep[i]->ix * 19349663u ^ keep[i]->iy * 83492791u) % NHASH; while (hash[h]) h = (h + 1) % NHASH; hash[h] = keep[i]; }
 }
@@ -328,19 +337,43 @@ static int in_view(V3 c, double r)
   return z > -r && fabs(x) - z * tx < r * fr_l && fabs(y) - z * ty < r * fr_v;
 }
 
-static void descend(int lev, int ix, int iy)
+/* is any of it in sight; how many pixels across it is, less for ground seen edge on */
+static int in_sight(int lev, int ix, int iy, double *px)
 {
-  double d = 45. / ldexp(1, lev), la = -90 + (iy + .5) * d, lo = -180 + (ix + .5) * d, my = 111320 * d, r, dist, T = 240; V3 c, eu; Patch *p; double R, D;
+  double d = 45. / ldexp(1, lev), la = -90 + (iy + .5) * d, lo = -180 + (ix + .5) * d, my = 111320 * d, r, dist, R, D, up = fmax(view.eyealt - view.ground, 1e-5); V3 c, eu;
   c = vsub(ecef(la, lo, ground(la, lo, my / N)), view.eyed); r = my * .75 * (d > 20 ? 1.1 : 1);
-  if (!in_view(c, r + fmin(9000, my * .5))) return;
+  if (!in_view(c, r + fmin(9000, my * .5))) return 0;
   R = WGS_B - 500; D = vlen(view.eyed); eu = vadd(c, view.eyed);             /* over the horizon? */
-  if (acos(clampd(vdot(eu, view.eyed) / (vlen(eu) * D), -1, 1)) > acos(clampd(R / D, 0, 1)) + .038 + r / R) return;
-  dist = fmax(vlen(c) - r, fmax((view.eyealt - view.ground) * .9, 1e-5));
-  if (lev < 1 || (lev < 33 && my * view.fy / dist > T)) { int k; for (k = 0; k < 4; k++) descend(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1)); return; }
-  if (nshow >= MAXPATCH || !(p = patch_get(lev, ix, iy))) return;
+  if (acos(clampd(vdot(eu, view.eyed) / (vlen(eu) * D), -1, 1)) > acos(clampd(R / D, 0, 1)) + .055 + r / R) return 0;
+  dist = fmax(vlen(c) - r, up * .9); *px = my * view.fy / dist * sqrt(clampd(up / dist, .15, 1));
+  return 1;
+}
+
+/* Which patches to draw. A patch that is wanted but not made yet is never a hole: the coarser one it is part of is
+   drawn until it is ready, or the finer ones it is made of. Only with neither to hand is it made on the spot. */
+static void descend(int lev, int ix, int iy, double px)
+{
+  Patch *p, *q; int k, miss = 0, any = 0, vis[4]; double kp[4], T = 300 * sqrt(fmax(view.h, 360) / 720.);
+  for (k = 0; k < 4; k++) vis[k] = 0;
+  if (lev < 1 || (lev < 33 && px > T)) {
+    for (k = 0; k < 4; k++) vis[k] = in_sight(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1), &kp[k]);
+    if (!build_all && lev >= 1 && (p = patch_get(lev, ix, iy))->built) {
+      for (k = 0; k < 4; k++) if (vis[k] && !(q = patch_get(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1)))->built) { miss = 1; if (q->want != frame && nwant < MAXPATCH) { q->want = frame; want[nwant++] = q; } }
+      if (miss) { if (nshow < MAXPATCH) show[nshow++] = p; return; }
+    }
+    for (k = 0; k < 4; k++) if (vis[k]) descend(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1), kp[k]);
+    return;
+  }
+  if (nshow >= MAXPATCH) return;
+  p = patch_get(lev, ix, iy);
+  if (!p->built && !build_all) {
+    for (k = 0; k < 4; k++) if ((vis[k] = in_sight(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1), &kp[k]))) { any = 1; if (!patch_get(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1))->built) miss = 1; }
+    if (any && !miss) { if (p->want != frame && nwant < MAXPATCH) { p->want = frame; want[nwant++] = p; } for (k = 0; k < 4; k++) if (vis[k]) show[nshow++] = patch_get(lev + 1, 2 * ix + (k & 1), 2 * iy + (k >> 1)); return; }
+  }
   if (!p->built) todo[ntodo++] = p;
   show[nshow++] = p;
 }
+static int coarser(const void *a, const void *b) { const Patch *p = *(Patch *const *)a, *q = *(Patch *const *)b; return p->lev != q->lev ? p->lev - q->lev : p->ix != q->ix ? p->ix - q->ix : p->iy - q->iy; }
 
 static void draw_patch(int k, int tid)
 {
@@ -520,7 +553,7 @@ static int reach(const Node *q, V3 o, V3 inv, double r)
 }
 /* what could shade the next few dozen pixels, all within r of p, sorted out once for them all */
 #define MAXNB 512
-typedef struct { V3 p; double r; int last, nb, bid[MAXNB], n, id[MAXCAST]; float bu[MAXNB], bv[MAXNB], du[MAXNB], dv[MAXNB], il[MAXNB], br[MAXNB];
+typedef struct { V3 p; double r; int mark, last, nb, bid[MAXNB], n, id[MAXCAST]; float bu[MAXNB], bv[MAXNB], du[MAXNB], dv[MAXNB], il[MAXNB], br[MAXNB];
   float su[MAXCAST + 16], sv[MAXCAST + 16], st[MAXCAST + 16], cr[MAXCAST + 16]; } Near;
 static Near near_[MAXT];
 static void near_set(Near *q, V3 p, double r)
@@ -585,26 +618,31 @@ static float hills(double la, double lo, double h, double fp, double el, double 
 }
 
 /* ------------------------------------------------------------------ air and sky */
-static float BETA[3]; static float sun_col[3], sky_amb[3], day, air_in[3]; static double eye_dens;
+static float BETA[3]; static double eye_dens;
+typedef struct { float sun[3], sky[3], air[3], day; } Light;                 /* what falls on a place, by how high the sun is there */
+static Light light[257]; static const Light *here_;
+static inline const Light *light_at(double s) { return &light[(int)clampd((s + .35) * (256 / 1.35), 0, 256)]; }   /* s: sine of the sun's height */
 static inline double airmass(double s) { double el = asin(clampd(s, 0, 1)) / RAD; return 1 / (s + .15 * pow(el + 3.885, -1.253)); }
 #define SCALE_H 8400.
 
 static void light_set(void)
 {
-  static const float B[3] = { .046f, .108f, .265f }; int i; double el = view.sunel, m = airmass(sin(fmax(el, 0) * RAD)), up = clampd((el + .3) / .8, 0, 1);
-  double d = clampd((el + 9) / 13, 0, 1); day = d * d * (3 - 2 * d);
-  if (el < 0) m = 38;
-  for (i = 0; i < 3; i++) { BETA[i] = B[i] * .62f + .012f; sun_col[i] = 1.55 * up * exp(-m * BETA[i] * .8); sky_amb[i] = (const float[]){ .20f, .27f, .40f }[i] * day * .9f + (const float[]){ .010f, .013f, .022f }[i]; }
-  m = fmin(airmass(sin(fmax(view.sunel + 2, 0) * RAD)), 14); for (i = 0; i < 3; i++) air_in[i] = day * 1.05 * exp(-BETA[i] * .55 * m);
-  eye_dens = exp(-fmax(view.eyealt, 0) / SCALE_H);
+  static const float B[3] = { .046f, .108f, .265f }, SKY[3] = { .20f, .27f, .40f }, MOON[3] = { .055f, .075f, .13f }; int i, k; double el, m, up, d;
+  for (k = 0; k <= 256; k++) {
+    Light *l = &light[k]; el = asin(clampd(k * 1.35 / 256 - .35, -1, 1)) / RAD; m = el < 0 ? 38 : airmass(sin(el * RAD)); up = clampd((el + .3) / .8, 0, 1);
+    d = clampd((el + 9) / 13, 0, 1); l->day = d = d * d * (3 - 2 * d);
+    for (i = 0; i < 3; i++) { BETA[i] = B[i] * .62f + .012f; l->sun[i] = 1.55 * up * exp(-m * BETA[i] * .8); l->sky[i] = SKY[i] * d * .9f + MOON[i] * (1 - .8 * d); }
+    m = fmin(airmass(sin(fmax(el + 2, 0) * RAD)), 14); for (i = 0; i < 3; i++) l->air[i] = d * 1.05 * exp(-BETA[i] * .55 * m);
+  }
+  here_ = light_at(sin(view.sunel * RAD)); eye_dens = exp(-fmax(view.eyealt, 0) / SCALE_H);
 }
 
 /* what the air does over optical mass m: dims what is behind it and adds its own blue */
-static Col through_air(Col c, double m, V3 dir)
+static Col through_air(Col c, double m, V3 dir, const Light *l)
 {
   float mu_ = vdot(dir, view.sun), g = mu_ > 0 ? mu_ : 0, k; int i; float *p = &c.r;
   g *= g; g *= g; g *= g; g = g * g * g; k = .55f * .75f * (1 + mu_ * mu_) + .35f + .35f * g; m *= VAR(V_AIR);
-  for (i = 0; i < 3; i++) { float T = expf(-(float)m * BETA[i]); p[i] = p[i] * T + (1 - T) * (air_in[i] * k + .004f + .006f * (i == 2)); }
+  for (i = 0; i < 3; i++) { float T = expf(-(float)m * BETA[i]); p[i] = p[i] * T + (1 - T) * (l->air[i] * k + .004f + .006f * (i == 2)); }
   return c;
 }
 
@@ -614,19 +652,23 @@ static double mass_to(double d, double h1)                                   /* 
   return d / SCALE_H * (fabs(k) < 1e-3 ? eye_dens : (eye_dens - exp(-fmax(h1, 0) / SCALE_H)) / k);
 }
 
-static Col sky(V3 dir)
+/* stars: one cell of the sky in a few hundred has one */
+static float star(V3 dir, double dim)                                        /* dim: how much light the air has of its own, there are none above .3 */
 {
-  double r = vlen(view.eyed), s = vdot(dir, view.eyed) / r, m, R = r - view.eyealt, c = vdot(dir, view.sun); Col o = { 0, 0, 0 };
-  if (s >= 0) m = eye_dens * airmass(s);
-  else { double ht = fmax(r * sqrt(1 - s * s) - R, 0); m = 2 * 38 * exp(-ht / SCALE_H) - eye_dens * airmass(-s); if (m < 0) m = 0; }
-  if (day * m < .3) {                                                        /* stars: one cell of the sky in a few hundred has one */
     double k = 220, a = fabs(dir.x), b = fabs(dir.y), z = fabs(dir.z), u, v; int f; float q;
     if (a > b && a > z) { u = dir.y / dir.x; v = dir.z / dir.x; f = dir.x > 0; } else if (b > z) { u = dir.x / dir.y; v = dir.z / dir.y; f = 2 + (dir.y > 0); } else { u = dir.x / dir.z; v = dir.y / dir.z; f = 4 + (dir.z > 0); }
-    q = hash2((int64_t)floor(u * k) + f * 1000, (int64_t)floor(v * k));
-    if (q > .9965f) { double du = u * k - floor(u * k) - .5, dv = v * k - floor(v * k) - .5, w = k / view.fy; if (hypot(du, dv) < fmax(w, .06)) { float g = (q - .9965f) * 200 * (1 - day * m / .3); o.r = g; o.g = g; o.b = g * 1.1f; } }
-  }
-  if (c > .99998918 && s > -.3) { o.r += 40 * sun_col[0]; o.g += 40 * sun_col[1]; o.b += 40 * sun_col[2]; }   /* 0.533 degrees across */
-  return through_air(o, m, dir);
+    q = hash2((int64_t)floor(u * k) + f * 1000, (int64_t)floor(v * k)); if (q <= .9965f) return 0;
+    { double du = u * k - floor(u * k) - .5, dv = v * k - floor(v * k) - .5, w = k / view.fy; return hypot(du, dv) < fmax(w * .7, .06) ? (q - .9965f) * 200 * (1 - dim / .3) : 0; }
+}
+
+static Col sky(V3 dir)
+{
+  double r = vlen(view.eyed), s = vdot(dir, view.eyed) / r, m, R = r - view.eyealt, c = vdot(dir, view.sun); Col o = { 0, 0, 0 }; const Light *l = here_;
+  if (view.eyealt > 3e4) { V3 p = s < 0 ? vmad(view.eyed, dir, -r * s) : view.eyed; l = light_at(vdot(p, view.sun) / vlen(p)); }       /* where this line passes nearest the ground */
+  if (s >= 0) m = eye_dens * airmass(s);
+  else { double ht = fmax(r * sqrt(1 - s * s) - R, 0); m = 2 * 38 * exp(-ht / SCALE_H) - eye_dens * airmass(-s); if (m < 0) m = 0; }
+  if (c > .99998918 && s > -.3) { o.r += 40 * l->sun[0]; o.g += 40 * l->sun[1]; o.b += 40 * l->sun[2]; }   /* 0.533 degrees across */
+  return through_air(o, m, dir, l);
 }
 
 /* ------------------------------------------------------------------ what colour a thing is, close up */
@@ -735,17 +777,19 @@ static Col line_color(int cls, double d, double along, double fp, int name, floa
   return c;
 }
 
+static __thread float rate = 1; static __thread int what;                    /* how many pixels apart the ones worked out are; what kind of ground the last one was */
 static double jit_la, jit_lo;                                                /* this frame's shift, for blending cover classes */
 
-static Col ground_color(const Tri *t, const Patch *p, double u, double v, double la, double lo, double h, double fp, float *wet)
+static Col ground_color(const Tri *t, const Patch *p, double u, double v, double la, double lo, double h, double fp, float *wet, float *glow)
 {
-  double X = lo * 88000, Y = la * 111000, wt = p->wet < 2 ? p->wet : water_at(la, lo, fp), dx = (u - .5) * p->mx, dy = (v - .5) * p->my; Col c; int cls, i, best = 99, bi = -1; double bd = 0, bs = 0; (void)t; (void)h;
+  double X = lo * 88000, Y = la * 111000, wt = p->wet < 2 ? p->wet : water_at(la, lo, fp / rate), dx = (u - .5) * p->mx, dy = (v - .5) * p->my; Col c; int cls, i, best = 99, bi = -1; double bd = 0, bs = 0; (void)t; (void)h;
+  what = 1;
   if (wt > .5) { *wet = 1; c = col(0x1b3a4e); if (wt < .75 && fp < 300) c = cmix(c, col(0x4a6b66), (.75f - wt) * 1.6f); }
   else {
-    cls = cover_at(la, lo, fp);
+    cls = cover_at(la, lo, fp / rate);
     if (cls == C_WATER) cls = C_BARE;
     if (cls == C_NONE && fabs(la) > 62) cls = C_SNOW;
-    c = cover_col[cls];
+    c = cover_col[cls]; what = 2 + cls; if (cls == C_BUILT) { float g = vnoise(X / fmax(fp * 3, 60), Y / fmax(fp * 3, 60)); *glow = .5f * g * g * (float)clampd(fp / 400, .04, 1); }
     if (fp < 60) {
       float g = grit(X, Y, fmax(fp, .002)), k = cls == C_TREE ? .55f : cls == C_BUILT ? .16f : .30f;
       if (cls == C_TREE && fp < 6) { float cr = vnoise(X / 5.5, Y / 5.5) * .7f + vnoise(X / 2.2, Y / 2.2) * .3f; c = cmul(c, .55f + .9f * cr); }
@@ -761,7 +805,7 @@ static Col ground_color(const Tri *t, const Patch *p, double u, double v, double
       s = clampd(((dx - g->x0) * ex + (dy - g->y0) * ey) / ((double)g->len * g->len), 0, 1); d = hypot(dx - g->x0 - s * ex, dy - g->y0 - s * ey); hw = fmax(LINE_HW[g->cls], LINE_PX[g->cls] * fp);
       if (d < hw && (g->cls < best || d < bd)) { best = g->cls; bi = p->cell[i]; bd = d; bs = g->s0 + s * g->len; }
     }
-    if (bi >= 0 && !(best == 6 && *wet)) { float a; Col r = line_color(best, bd, fmod(bs, 12.192), fp, 0, &a); c = cmix(c, r, a); if (best != 6 && best < 7) *wet = 0; else if (best == 6) *wet = .4f; }
+    if (bi >= 0 && !(best == 6 && *wet)) { float a; what = 32 + best; Col r = line_color(best, bd, fmod(bs, 12.192), fp, 0, &a); c = cmix(c, r, a); if (best != 6 && best < 7) *wet = 0; else if (best == 6) *wet = .4f; }
   }
   if (VAR(V_GRID)) {
     float g; if (VAR(V_GRID) == 1) g = fmax(grid_line(la, fp / m_per_lat(la)), grid_line(lo, fp / m_per_lon(la)));
@@ -772,27 +816,26 @@ static Col ground_color(const Tri *t, const Patch *p, double u, double v, double
 }
 
 /* ------------------------------------------------------------------ one row of pixels */
-static void shade_row(int y, int tid)
+static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
 {
-  int x; float *out = acc + (size_t)y * bw * 3; double sel = view.sunel * RAD; int bright = VAR(V_FULLBRIGHT) != 0; Near *nr = &near_[tid]; nr->r = 0;
-  for (x = 0; x < bw; x++, out += 3) {
-    size_t at_ = (size_t)y * bw + x; uint32_t id = ib[at_]; double px = (x + .5 - view.cx) / view.fx, py = (y + .5 - view.cy) / view.fy, rl = sqrt(1 + px * px + py * py); V3 ray = vmad(vmad(view.f, view.r, px), view.u, -py), dir = vmul(ray, 1 / rl), P, n; Col c, o;
+    int bright = VAR(V_FULLBRIGHT) != 0; const Light *L; nr->mark = 0;
+    double px = (sx - view.cx) / view.fx, py = (sy - view.cy) / view.fy, rl = sqrt(1 + px * px + py * py); V3 ray = vmad(vmad(view.f, view.r, px), view.u, -py), dir = vmul(ray, 1 / rl), P, n; Col c, o;
     if (id == 0xffffffffu) c = sky(dir);
     else {
-      const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; double w = zb[at_], z, fp, d, h1; float wet = 0, gloss = 0, lit = 1, nl, nu; V3 up; Col alb;
+      const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; double w = t->wa * sx + t->wb * sy + t->wc, z, fp, d, h1; float wet = 0, gloss = 0, glow = 0, lit = 1, nl, nu; V3 up; Col alb;
       if (t->kind == T_GROUND) {
         const Patch *p = show[t->ref]; double u, v, la, lo; float gx, gy;
         z = 1 / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z);
-        u = clampd((t->ua * (x + .5) + t->ub * (y + .5) + t->uc) * z, 0, 1); v = clampd((t->va * (x + .5) + t->vb * (y + .5) + t->vc) * z, 0, 1);
+        u = clampd((t->ua * sx + t->ub * sy + t->uc) * z, 0, 1); v = clampd((t->va * sx + t->vb * sy + t->vc) * z, 0, 1);
         la = p->lat0 + v * p->dla; lo = p->lon0 + u * p->dlo;
         up = vadd(vmad(vmul(p->up[0], (1 - u) * (1 - v)), p->up[1], u * (1 - v)), vmad(vmul(p->up[2], (1 - u) * v), p->up[3], u * v)); up = vnorm(up);
         { int m = p->ns, i = u * m, j = v * m; float a, b_, k0, k1, k2, k3; const float *g, *g2; i -= i == m; j -= j == m; a = u * m - i; b_ = v * m - j; g = &p->slope[3 * (j * (m + 1) + i)]; g2 = g + 3 * (m + 1);
           k0 = (1 - a) * (1 - b_); k1 = a * (1 - b_); k2 = (1 - a) * b_; k3 = a * b_;
           gx = g[0] * k0 + g[3] * k1 + g2[0] * k2 + g2[3] * k3; gy = g[1] * k0 + g[4] * k1 + g2[1] * k2 + g2[4] * k3; h1 = g[2] * k0 + g[5] * k1 + g2[2] * k2 + g2[5] * k3; }
-        alb = ground_color(t, p, u, v, la, lo, h1, fp * (.6 + .4 / fmax(-vdot(dir, up), .15)), &wet);
+        alb = ground_color(t, p, u, v, la, lo, h1, fp * (.6 + .4 / fmax(-vdot(dir, up), .15)) * rate, &wet, &glow); nr->mark |= what << 3;
         if (wet >= 1) n = up;
         else { V3 e_ = vnorm(v3(-up.y, up.x, 0)), n_ = vcross(up, e_); n = vnorm(vmad(vmad(up, e_, -gx * VAR(V_RELIEF)), n_, -gy * VAR(V_RELIEF))); }
-        if (p->lit && p->litgen == sungen && !bright && VAR(V_SHADOW) && wet < 1) { float a = u * LN, b_ = v * LN; int i = a, j = b_; const unsigned char *g; i -= i == LN; j -= j == LN; a -= i; b_ -= j; g = &p->lit[j * (LN + 1) + i]; lit = ((g[0] + (g[1] - g[0]) * a) * (1 - b_) + (g[LN + 1] + (g[LN + 2] - g[LN + 1]) * a) * b_) * (1.f / 255); }
+        if (p->lit && !bright && VAR(V_SHADOW) && wet < 1) { int m = p->ln; float a = u * m, b_ = v * m; int i = a, j = b_; const unsigned char *g; i -= i == m; j -= j == m; a -= i; b_ -= j; g = &p->lit[j * (m + 1) + i]; lit = ((g[0] + (g[1] - g[0]) * a) * (1 - b_) + (g[m + 1] + (g[m + 2] - g[m + 1]) * a) * b_) * (1.f / 255); }
       } else if (t->kind == T_ENT) {
         const Ent *e = &ents[t->ref]; const Part *p = &defs[e->def].part[t->part]; Frame f = part_frame(e, p); V3 q, real; double lx, ly, lz;
         z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = view.enu.u; n = v3(t->n[0], t->n[1], t->n[2]); h1 = mpf_get_d(e->geo.alt);
@@ -802,36 +845,120 @@ static void shade_row(int y, int tid)
           else { double r = hypot(q.x, q.y); g = v3(q.x / fmax(r, 1e-12), q.y / fmax(r, 1e-12), (p->s[0] - p->t[0]) / p->s[2]); }
           n = vnorm(vmad(vmad(vmul(f.x, g.x / (lx * lx)), f.y, g.y / (ly * ly)), f.z, g.z / (lz * lz)));
         }
-        alb = part_color(e, p, t, q, real, fp, &gloss);
+        alb = part_color(e, p, t, q, real, fp, &gloss); nr->mark |= 4;
       } else {
         static const uint32_t W[8] = { 0x9c5a45, 0xa8654c, 0xc9bda6, 0xdad4c6, 0x8f8a83, 0xb59c7c, 0xa39f98, 0x7d4a3a }; const Block *b = &blocks[t->ref]; float s = hash2(t->ref, 7), s2 = hash2(t->ref, 11); V3 q;
         z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = b->f.u; n = v3(t->n[0], t->n[1], t->n[2]); h1 = b->base; q = vsub(P, vsub(b->at, view.eyed));
         if (t->face == 5) alb = cmul(col(b->r > 25 ? 0xb4b1aa : s2 < .5 ? 0x6b625b : 0x7c7f84), .85f + .3f * s + .1f * grit(vdot(q, b->f.e), vdot(q, b->f.n), fmax(fp, .02)));
         else { const float *a = b->pt + 2 * t->part; V3 tn = vcross(up, n); alb = col(W[(int)(s * 8) & 7]); if (b->r > 45) alb = cmix(alb, col(0xcfccc4), .6f); alb = wall(fp < .06 && s < .3f ? M_BRICK : M_WINDOWS, alb, vdot(q, tn) - (a[0] * vdot(b->f.e, tn) + a[1] * vdot(b->f.n, tn)), vdot(q, up), fp, s); }
       }
-      nl = vdot(n, view.sun); nu = vdot(n, up);
+      { double s = vdot(up, view.sun); L = light_at(s); nl = vdot(n, view.sun); nu = vdot(n, up); if (s < -.01) nl = 0; }
       if (bright) o = cmul(alb, .55f + .35f * nu + .15f * vdot(n, view.r));
       else {
-        float sp = 0; V3 hv; if (nl <= 0 || sun_col[0] <= 0) lit = 0;
+        float sp = 0; V3 hv; if (nl <= 0 || L->sun[0] <= 0) lit = 0;
         else if (lit > 0 && VAR(V_SHADOW) && fp < 60) {
           V3 q = vsub(P, nr->p); if (vdot(q, q) > nr->r * nr->r * .81 || nr->r > fp * 60) near_set(nr, vmad(P, view.r, 18 * fp), 24 * fp);
-          if (shaded(vmad(P, n, fp * .35 + 1e-6), sunj, fp, nr)) lit = 0;
+          if (shaded(vmad(P, n, fp * .35 + 1e-6), sunj, fp, nr)) { lit = 0; nr->mark |= 1; }
+          if (fp < .5) nr->mark |= 2;
         }
         nl = fmax(nl, 0) * lit;
-        o.r = alb.r * (sun_col[0] * nl + sky_amb[0] * (.55f + .45f * nu)); o.g = alb.g * (sun_col[1] * nl + sky_amb[1] * (.55f + .45f * nu)); o.b = alb.b * (sun_col[2] * nl + sky_amb[2] * (.55f + .45f * nu));
-        if (nu < .7f) { float bn = (.7f - nu) * .10f * day * fmax(sin(sel), 0); o.r += alb.r * bn; o.g += alb.g * bn * .95f; o.b += alb.b * bn * .8f; }
+        o.r = alb.r * (L->sun[0] * nl + L->sky[0] * (.55f + .45f * nu)); o.g = alb.g * (L->sun[1] * nl + L->sky[1] * (.55f + .45f * nu)); o.b = alb.b * (L->sun[2] * nl + L->sky[2] * (.55f + .45f * nu));
+        if (nu < .7f) { float bn = (.7f - nu) * .10f * L->day * fmax(vdot(up, view.sun), 0); o.r += alb.r * bn; o.g += alb.g * bn * .95f; o.b += alb.b * bn * .8f; }
         if (wet > 0 || gloss > 0) {                                          /* sky and sun off water, metal, glass */
           float c0 = -vdot(dir, n), f1 = 1 - clampd(c0, 0, 1), fr = f1 * f1 * f1 * f1 * f1, k = wet > 0 ? wet * (.03f + .5f * fr) : gloss * (.18f + .6f * fr), m; V3 rf = vmad(dir, n, 2 * c0); float ru = clampd(vdot(rf, up), 0, 1);
-          m = day * (.30f + .35f * (1 - ru)); o.r = o.r * (1 - k) + k * m * .72f; o.g = o.g * (1 - k) + k * m * .88f; o.b = o.b * (1 - k) + k * m * 1.1f;
+          m = L->day * (.30f + .35f * (1 - ru)); o.r = o.r * (1 - k) + k * m * .72f; o.g = o.g * (1 - k) + k * m * .88f; o.b = o.b * (1 - k) + k * m * 1.1f;
           hv = vnorm(vsub(view.sun, dir)); sp = vdot(hv, n); sp = sp < .85f ? 0 : powf(sp, wet > 0 ? 220 : 90) * (wet > 0 ? .9f * wet : 1.3f * gloss) * (wet > 0 ? 1 : lit) * (vdot(n, view.sun) > 0);
-          o.r += sp * sun_col[0]; o.g += sp * sun_col[1]; o.b += sp * sun_col[2];
+          o.r += sp * L->sun[0]; o.g += sp * L->sun[1]; o.b += sp * L->sun[2];
         }
       }
-      c = bright ? o : through_air(o, mass_to(d, h1), dir);
+      if (glow > 0 && !bright) { float k = glow * (1 - L->day); o.r += k; o.g += k * .70f; o.b += k * .36f; }     /* towns at night */
+      c = bright ? o : through_air(o, mass_to(d, h1), dir, L);
     }
-    if (VAR(V_WIRE) && ((x && ib[at_ - 1] != id) || (y && ib[at_ - bw] != id))) { c.r *= .35f; c.g *= .35f; c.b *= .35f; }
     c.r = 1 - expf(-1.25f * c.r); c.g = 1 - expf(-1.25f * c.g); c.b = 1 - expf(-1.25f * c.b);
-    if (samples) { out[0] += c.r; out[1] += c.g; out[2] += c.b; } else { out[0] = c.r; out[1] = c.g; out[2] = c.b; }
+    return c;
+}
+
+static Col shade(int x, int y, Near *nr)
+{
+  size_t at_ = (size_t)y * bw + x; uint32_t id = ib[at_]; Col c = shade_at(id, x + .5, y + .5, nr);
+  if (VAR(V_WIRE) && ((x && ib[at_ - 1] != id) || (y && ib[at_ - bw] != id))) { c.r *= .35f; c.g *= .35f; c.b *= .35f; }
+  return c;
+}
+static int stars(void) { return here_->day < .4f || view.eyealt > 3e4; }
+static void starlight(int x, int y, float *o)
+{
+  double px = (x + .5 - view.cx) / view.fx, py = (y + .5 - view.cy) / view.fy; float g; if (o[2] > .35f) return;
+  if ((g = star(vmul(vmad(vmad(view.f, view.r, px), view.u, -py), 1 / sqrt(1 + px * px + py * py)), o[2] * .8f)) > 0) { g = 1 - expf(-1.25f * g); o[0] += g; o[1] += g; o[2] += g * 1.05f; }
+}
+static void star_row(int y, int tid) { int x; (void)tid; for (x = 0; x < bw; x++) if (ib[(size_t)y * bw + x] == 0xffffffffu) starlight(x, y, acc + ((size_t)y * bw + x) * 3); }
+
+static void shade_row(int y, int tid)                                        /* every pixel, added to what is there */
+{
+  float *o = acc + (size_t)y * bw * 3; int x, st = stars(); Near *nr = &near_[tid]; nr->r = 0; rate = 1;
+  for (x = 0; x < bw; x++, o += 3) { Col c = shade(x, y, nr); if (st && ib[(size_t)y * bw + x] == 0xffffffffu) starlight(x, y, &c.r); if (samples) { o[0] += c.r; o[1] += c.g; o[2] += c.b; } else { o[0] = c.r; o[1] = c.g; o[2] = c.b; } }
+}
+
+/* While moving, only every so many pixels are worked out, and the ones between are mixed from those around them that
+   lie on the same surface. What is in front of what is still known for every pixel, so edges stay where they are;
+   lettering and rulers, and anything too small to have a worked out pixel on it, are done one by one. */
+static int step = 1, soft;
+static void coarse_row(int j, int tid)
+{
+  int y = j * step < bh ? j * step : bh - 1, i, n = (bw - 2 + step) / step; Near *nr = &near_[tid]; nr->r = 0; rate = step * .8f;
+  for (i = 0; i <= n; i++) { int x = i * step < bw ? i * step : bw - 1; Col c = shade(x, y, nr); float *o = acc + ((size_t)y * bw + x) * 3; o[0] = c.r; o[1] = c.g; o[2] = c.b; mk[(size_t)y * bw + x] = nr->mark; }
+}
+static uint32_t surface(size_t at_)                                          /* the same number for pixels that may be mixed, 0 for never */
+{
+  uint32_t id = ib[at_]; const Tri *t; if (id == 0xffffffffu) return 1;
+  t = &bag[id >> 26].t[id & 0x3ffffff];
+  if (t->kind == T_GROUND) return 2;
+  if (t->kind == T_ENT) { const Part *p = &defs[ents[t->ref].def].part[t->part]; if (p->rule || p->kind == P_BOARD) return 0; }
+  return ((uint32_t)t->ref * 2654435761u ^ (uint32_t)(t->part * 64 + t->face + 1) * 40503u) << 2 | 3;
+}
+static int busy(int i, int j)                                                /* do the four round this square differ: a shadow's edge, lettering, a pattern */
+{
+  int x0 = i * step, y0 = j * step, x1 = x0 + step < bw ? x0 + step : bw - 1, y1 = y0 + step < bh ? y0 + step : bh - 1, k, m, all; size_t p[4];
+  if (i < 0 || j < 0 || x0 >= bw - 1 || y0 >= bh - 1) return 0;
+  p[0] = (size_t)y0 * bw + x0; p[1] = (size_t)y0 * bw + x1; p[2] = (size_t)y1 * bw + x0; p[3] = (size_t)y1 * bw + x1; m = mk[p[0]] | mk[p[1]] | mk[p[2]] | mk[p[3]]; all = mk[p[0]] & mk[p[1]] & mk[p[2]] & mk[p[3]];
+  if ((m & 2 && (m ^ all) & 1) || (!soft && (m ^ all) >> 3)) return 1;
+  if (all & 4) for (k = 0; k < 3; k += 2) { float lo = 9, hi = 0; for (m = 0; m < 4; m++) { float v = acc[p[m] * 3 + k]; lo = fminf(lo, v); hi = fmaxf(hi, v); } if (hi - lo > .035f + .12f * hi) return 1; }
+  return 0;
+}
+/* a small piece of a building or an object, one colour all over: worked out at its middle, which stays put as you move */
+static Col small_piece(uint32_t id, Near *nr)
+{
+  static __thread struct { uint32_t id; int frame; Col c; } memo[4096]; const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; uint32_t h = (id * 2654435761u) >> 20;
+  if (memo[h].id != id || memo[h].frame != frame) { memo[h].id = id; memo[h].frame = frame; memo[h].c = shade_at(id, (t->x[0] + t->x[1] + t->x[2]) / 3, (t->y[0] + t->y[1] + t->y[2]) / 3, nr); }
+  return memo[h].c;
+}
+static Col single(int x, int y, Near *nr)
+{
+  uint32_t id = ib[(size_t)y * bw + x];
+  if (id != 0xffffffffu) { const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; if (t->kind != T_GROUND && fabsf((t->x[1] - t->x[0]) * (t->y[2] - t->y[0]) - (t->x[2] - t->x[0]) * (t->y[1] - t->y[0])) < 120 * step) return small_piece(id, nr); }
+  return shade(x, y, nr);
+}
+static void between(int j, int tid)
+{
+  int y0 = j * step, y1 = y0 + step < bh ? y0 + step : bh - 1, i, k, x, y, n = (bw - 2 + step) / step; Near *nr = &near_[tid]; nr->r = 0; rate = 1;
+  for (i = 0; i < n; i++) {
+    int x0 = i * step, x1 = x0 + step < bw ? x0 + step : bw - 1; size_t c[4] = { (size_t)y0 * bw + x0, (size_t)y0 * bw + x1, (size_t)y1 * bw + x0, (size_t)y1 * bw + x1 };
+    uint32_t s[4], id0 = ib[c[0]]; float z[4]; const float *q[4]; int same = 1, fine, xe = x1 == bw - 1 ? x1 : x1 - 1, ye = y1 == bh - 1 ? y1 : y1 - 1;
+    for (k = 0; k < 4; k++) { s[k] = k && ib[c[k]] == id0 ? s[0] : surface(c[k]); z[k] = zb[c[k]]; q[k] = acc + c[k] * 3; if (s[k] != s[0] || !s[k] || fabsf(z[k] - z[0]) > .12f * z[0]) same = 0; }
+    fine = busy(i, j) || busy(i - 1, j) || busy(i + 1, j) || busy(i, j - 1) || busy(i, j + 1);
+    for (y = y0; y <= ye; y++) for (x = x0; x <= xe; x++) {
+      size_t at_ = (size_t)y * bw + x; float *o = acc + at_ * 3, u, v, w[4], sum = 0; uint32_t is; int e;
+      if ((y == y0 || y == y1) && (x == x0 || x == x1)) continue;
+      u = (float)(x - x0) / (x1 - x0 ? x1 - x0 : 1); v = (float)(y - y0) / (y1 - y0 ? y1 - y0 : 1); w[0] = (1 - u) * (1 - v); w[1] = u * (1 - v); w[2] = (1 - u) * v; w[3] = u * v;
+      if (fine) { Col c_ = shade(x, y, nr); o[0] = c_.r; o[1] = c_.g; o[2] = c_.b; continue; }
+      if (same && ib[at_] == id0) sum = 1;
+      else {
+        is = surface(at_);
+        if (is) for (k = 0; k < 4; k++) { if (s[k] != is || fabsf(zb[at_] - z[k]) > .12f * z[k]) w[k] = 0; sum += w[k]; }
+        if (sum < .2f) { Col c_ = single(x, y, nr); o[0] = c_.r; o[1] = c_.g; o[2] = c_.b; continue; }
+        for (k = 0; k < 4; k++) w[k] /= sum;
+      }
+      for (e = 0; e < 3; e++) o[e] = q[0][e] * w[0] + q[1][e] * w[1] + q[2][e] * w[2] + q[3][e] * w[3];
+    }
   }
 }
 
@@ -845,17 +972,18 @@ static void resolve_row(int y, int t)
 static double halton(int i, int b) { double f = 1, r = 0; for (; i > 0; i /= b) r += (f /= b) * (i % b); return r; }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
-int render(uint32_t *out, int w, int h, int stride, int reset)
+static void view_jit(int k) { view.cx += k * jit_la; view.cy += k * jit_lo; }      /* the whole grid of pixels a little to one side */
+
+/* everything up to knowing what each pixel shows. ms: how long may go on new ground, below 0 as long as it takes */
+static void scene(int w, int h, double ms)
 {
-  double t = now(), jx, jy, a, r; int i, k;
+  double t, jx, jy, a, r; int i, k;
   if (w != bw || h != bh) {
-    if (w * h > bcap) { bcap = w * h; free(zb); free(ib); free(acc); zb = malloc(bcap * sizeof *zb); ib = malloc(bcap * sizeof *ib); acc = malloc((size_t)bcap * 3 * sizeof *acc); }
-    bw = w; bh = h; reset = 1;
+    if (w * h > bcap) { bcap = w * h; free(zb); free(ib); free(acc); free(mk); mk = malloc(bcap * sizeof *mk); zb = malloc(bcap * sizeof *zb); ib = malloc(bcap * sizeof *ib); acc = malloc((size_t)bcap * 3 * sizeof *acc); }
+    bw = w; bh = h; samples = 0;
   }
-  if (h > BAND * MAXBAND) return 0;
-  if (reset) samples = 0;
   view_set(w, h); frame++; light_set();
-  jx = samples ? halton(samples, 2) - .5 : 0; jy = samples ? halton(samples, 3) - .5 : 0; view.cx += jx; view.cy += jy; jit_la = jx; jit_lo = jy;
+  jx = samples ? halton(samples, 2) - .5 : 0; jy = samples ? halton(samples, 3) - .5 : 0; jit_la = jx; jit_lo = jy; view_jit(1);
   fr_l = hypot(1, w / 2. / view.fx); fr_v = hypot(1, h / 2. / view.fy);
   sun_u = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); sun_v = vcross(view.sun, sun_u);
   r = sqrt(halton(samples + 1, 5)) * .00465; a = 2 * PI * halton(samples + 1, 7); sunj = samples || VAR(V_AA) > 1 ? vnorm(vmad(vmad(view.sun, sun_u, r * cos(a)), sun_v, r * sin(a))) : view.sun;
@@ -869,20 +997,70 @@ int render(uint32_t *out, int w, int h, int stride, int reset)
     for (k = 0; k < q->npart; k++) { Frame f = part_frame(e, &q->part[k]); CastPart *g = &cpart[ncpart++]; g->p = &q->part[k]; g->e = e; g->o = f.o; g->x = vmul(f.x, 1 / vdot(f.x, f.x)); g->y = vmul(f.y, 1 / vdot(f.y, f.y)); g->z = vmul(f.z, 1 / vdot(f.z, f.z)); g->d = v3(vdot(sunj, g->x), vdot(sunj, g->y), vdot(sunj, g->z)); }
   }
   cast.part0[ncaster] = ncpart;
-  { static double az = -1, el = -1, rel = -1; if (fabs(az - view.sunaz) > .02 || fabs(el - view.sunel) > .01 || rel != VAR(V_RELIEF)) { az = view.sunaz; el = view.sunel; rel = VAR(V_RELIEF); sungen++; } }
-  patch_trim(); nshow = ntodo = 0;
-  for (i = 0; i < 8; i++) for (k = 0; k < 4; k++) descend(0, i, k);
-  parallel(ntodo, patch_build);
-  if (VAR(V_SHADOW) && !VAR(V_FULLBRIGHT)) parallel(nshow, patch_light);
+  { static V3 was; static double rel = -1; V3 m = vsub(view.sun, was); if (vdot(m, m) > 1e-7 || rel != VAR(V_RELIEF)) { was = view.sun; rel = VAR(V_RELIEF); sungen++; } }
+  build_all = ms < 0; patch_trim(); nshow = ntodo = nwant = 0;
+  for (i = 0; i < 8; i++) for (k = 0; k < 4; k++) descend(0, i, k, 1e9);
+  t = now(); parallel(ntodo, build_job); render_pending = nwant;
+  if (nwant) {                                                               /* the coarsest first, a few to each core at a time */
+    qsort(want, nwant, sizeof *want, coarser);
+    for (i = 0; i < nwant && (!i || now() - t < ms); i += ntodo) { ntodo = nwant - i < nthreads * 2 ? nwant - i : nthreads * 2; memcpy(todo, want + i, ntodo * sizeof *todo); parallel(ntodo, build_job); }
+  }
+  if (VAR(V_SHADOW) && !VAR(V_FULLBRIGHT)) for (k = 0; k < nshow && (build_all || now() - t < ms + 3); ) {
+    for (ntodo = 0; k < nshow && (build_all || ntodo < nthreads * 4); k++) if (show[k]->litgen != sungen) todo[ntodo++] = show[k];
+    if (!ntodo) break;
+    parallel(ntodo, light_job); if (k < nshow) render_pending++;
+  }
   for (i = 0; i < nthreads; i++) { bag[i].n = 0; memset(bag[i].nbin, 0, sizeof bag[i].nbin); }
   parallel(nshow, draw_patch); parallel(nents, draw_ent); if (VAR(V_BLOCKS)) parallel((nblocks + BLOCKJOB - 1) / BLOCKJOB, draw_blocks);
   parallel((h + BAND - 1) / BAND, raster_band);
-  parallel(h, shade_row); samples++;
-  dst = out; dst_stride = stride; parallel(h, resolve_row);
-  view.cx = w / 2.; view.cy = h / 2.;
+  view_jit(-1);
   for (render_tris = 0, i = 0; i < nthreads; i++) render_tris += bag[i].n;
-  render_patches = nshow; render_ms = now() - t;
-  return samples;
+  render_patches = nshow;
+}
+static void resolve(uint32_t *out, int stride) { dst = out; dst_stride = stride; parallel(bh, resolve_row); }
+
+/* the best picture there is, however long it takes; again without reset to average in another */
+int render(uint32_t *out, int w, int h, int stride, int reset)
+{
+  double t = now(); if (h > BAND * MAXBAND) return 0;
+  if (reset) samples = 0;
+  scene(w, h, -1); view_jit(1); parallel(h, shade_row); samples++; view_jit(-1); resolve(out, stride);
+  render_ms = now() - t; return samples;
+}
+
+/* one for while things move. less: how much sharpness to give up for speed, 0 to 5; ms: how long to spend on new ground */
+static const struct { int q, div, soft; double cost; } LESS[6] = { { 1, 1, 0, 1 }, { 3, 1, 0, .6 }, { 3, 1, 1, .28 }, { 4, 1, 1, .22 }, { 2, 2, 1, .17 }, { 3, 2, 1, .11 } };     /* q: pixels between those worked out; div: drawn this many times smaller; soft: roads and shores too */
+double render_less_cost(int from, int to) { return LESS[to].cost / LESS[from].cost; }
+static int out_w, out_h, out_div;
+static void stretch_row(int y, int t)
+{
+  double v = clampd((y + .5) / out_div - .5, 0, bh - 1); int j = (int)v, j1 = j + 1 < bh ? j + 1 : j, x; int fy = (v - j) * 256; const float *a = acc + (size_t)j * bw * 3, *b = acc + (size_t)j1 * bw * 3; uint32_t *o = dst + (size_t)y * dst_stride; float gy = fy / 256.f; (void)t;
+  for (x = 0; x < out_w; x++) {
+    float u = (x + .5f) / out_div - .5f, gx, c[3]; int i, i1, k; if (u < 0) u = 0; i = (int)u; if (i > bw - 1) i = bw - 1; gx = u - i; i1 = i + 1 < bw ? i + 1 : i; i *= 3; i1 *= 3;
+    for (k = 0; k < 3; k++) { float p = a[i + k] + (a[i1 + k] - a[i + k]) * gx, q = b[i + k] + (b[i1 + k] - b[i + k]) * gx; c[k] = (p + (q - p) * gy) * 4096.f; if (c[k] > 4096) c[k] = 4096; }
+    o[x] = to_srgb[(int)c[0]] << 16 | to_srgb[(int)c[1]] << 8 | to_srgb[(int)c[2]];
+  }
+}
+void render_fast(uint32_t *out, int w, int h, int stride, int less, double ms)
+{
+  double t = now(), t1; int n, q = LESS[less].q, div = LESS[less].div; soft = LESS[less].soft; out_w = w; out_h = h; out_div = div; w = (w + div - 1) / div; h = (h + div - 1) / div; if (h > BAND * MAXBAND) return;
+  samples = 0; scene(w, h, ms); step = q; t1 = now();
+  if (q == 1) parallel(h, shade_row); else { n = (h - 2 + q) / q; parallel(n + 1, coarse_row); parallel(n, between); if (stars()) parallel(h, star_row); }
+  samples = 1; if (div == 1) resolve(out, stride); else { dst = out; dst_stride = stride; parallel(out_h, stretch_row); } samples = 0; render_shade_ms = now() - t1; render_ms = now() - t;
+}
+
+/* the same as render, a bit at a time so that the window goes on answering: 0 while there is more of this one to do */
+static int row_;
+static void slow_row(int k, int tid) { shade_row(row_ + k, tid); }
+int render_slow(uint32_t *out, int w, int h, int stride, int reset, double ms)
+{
+  double t = now(); static double spent; int n; if (h > BAND * MAXBAND) return 0;
+  if (reset) samples = 0;
+  if (reset || !row_) { scene(w, h, 1e9); row_ = 0; spent = 0; }
+  view_jit(1);
+  while (row_ < h && now() - t < ms) { n = h - row_ < nthreads * 4 ? h - row_ : nthreads * 4; parallel(n, slow_row); row_ += n; }
+  view_jit(-1); spent += now() - t; if (row_ < h) return 0;
+  row_ = 0; samples++; resolve(out, stride); render_ms = spent; return samples;
 }
 
 /* what is under a pixel, from the last frame; x, y in a w x h window */
@@ -896,4 +1074,15 @@ int pick(double x, double y, int w, int h, Pick *p)
   geodetic(vadd(view.eyed, p->rel), &p->lat, &p->lon, &p->alt); p->kind = t->kind == T_GROUND ? 1 : t->kind == T_ENT ? 2 : 3; p->i = t->ref;
   if (p->kind == 2 && p->i >= nents) p->kind = 1;
   return p->kind;
+}
+
+/* pixels of the last frame that look at the earth and have nothing in them; there must never be any */
+int render_holes(void)
+{
+  int x, y, n = 0; double R = WGS_B - 12000, ax = 1 / WGS_A, az = 1 / WGS_B; V3 o = v3(view.eyed.x * ax, view.eyed.y * ax, view.eyed.z * az);
+  for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) if (ib[(size_t)y * bw + x] == 0xffffffffu) {
+    double px = (x + .5 - bw / 2.) / view.fx, py = (y + .5 - bh / 2.) / view.fy, a, b, c, k = R / WGS_B; V3 d = vmad(vmad(view.f, view.r, px), view.u, -py); d.x *= ax; d.y *= ax; d.z *= az;
+    a = vdot(d, d); b = vdot(o, d); c = vdot(o, o) - k * k; if (b < 0 && b * b > a * c) n++;
+  }
+  return n;
 }
