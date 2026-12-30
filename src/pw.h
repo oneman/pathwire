@@ -83,7 +83,8 @@ typedef struct {                         /* a building: a footprint and a height
 } Block;
 typedef struct { V3 lo, hi; int kid, n; } Node;  /* n > 0: leaf of n blocks from kid */
 
-extern Layer layers[64]; extern int nlayers;
+enum { MAXLAYER = 256 };
+extern Layer layers[MAXLAYER]; extern int nlayers;
 extern Line *lines; extern int nlines; extern const char **line_names;
 extern Block *blocks; extern int nblocks; extern Node *nodes; extern int *block_order;
 int    data_load(const char *dir);

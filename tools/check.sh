@@ -16,6 +16,7 @@ want "undo takes the row away"             "$here; array r1 4 0 6in; undo; list 
 want "a new kind of thing"                 'clear; goto jamestown; def slab "a slab"; box 0 0 0 2ft 1ft 1in steel; }; add slab s; info s' '2 ft'
 want "a bad shape is refused"              'def z "q"; blob 0 0 0; }' 'no such shape'
 want "a place off the earth is refused"    'clear; add ruler x lat=99; info x' 'there is no x'
+want "peaks know their published height"   'info everest' '8849 m'
 want "yard to capitol"                     'dist shipyard us_capitol' '217 km'
 ./pathwire --batch --exec "$here; move r2 0 1/64in; def w \"a thing\"; box 0 0 0 1in 2in 3in steel; }; add w w1; save $t/a.cfg" >/dev/null
 ./pathwire "$t/a.cfg" --batch --exec "save $t/b.cfg" >/dev/null

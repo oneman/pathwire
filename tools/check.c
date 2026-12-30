@@ -13,6 +13,13 @@ static void exact(const char *s, long num, unsigned long den)
   ok = len_parse(s, &e, q) && !*e && mpq_equal(q, w); n++; bad += !ok; gmp_printf("%s %-58s %Qd m\n", ok ? "ok  " : "FAIL", s, q); mpq_clear(q); mpq_clear(w);
 }
 
+static double top(double la, double lo)
+{
+  double m = -1e9, kx = m_per_lon(la), ky = m_per_lat(la); int i, j;
+  for (i = -30; i <= 30; i++) for (j = -30; j <= 30; j++) m = fmax(m, ground(la + i * 20 / ky, lo + j * 20 / kx, 1));
+  return m;
+}
+
 int main(void)
 {
   double b, la, lo, al; V3 p, s; Enu f; Geo g, h; Fix a, c; char t[64];
@@ -35,6 +42,11 @@ int main(void)
   /* noon at Greenwich on 2026-12-30: the equation of time is about -2 m 20 s, so the sun is a little east of south */
   s = sun_dir(1798632000); f = enu_at(51.4779, 0); near("noon sun at Greenwich, degrees up", asin(vdot(s, f.u)) / RAD, 90 - 51.4779 - 23.17, .05);
   near("  and its bearing", atan2(vdot(s, f.e), vdot(s, f.n)) / RAD, 179.35, .2);
+  /* the ground: the highest within 600 m of a published summit. Radar runs low on sharp ones; Fuji is blunt */
+  data_load("data");
+  near("Everest, m (published 8849, radar is low)", top(27.98806, 86.925), 8849, 150); near("K2, m", top(35.88139, 76.51333), 8611, 80);
+  near("Fuji, m", top(35.3606, 138.7274), 3776, 40); near("Aoraki, m", top(-43.595, 170.14194), 3724, 100);
+  near("and the sea in between, m", ground(20, 140, 30), 0, 0);
   len_short(.3048, t, sizeof t, 1); n++; if (strcmp(t, "1 ft 0 in")) { bad++; printf("FAIL %s\n", t); }
   len_short(.092075, t, sizeof t, 1); n++; if (strcmp(t, "3-5/8 in")) { bad++; printf("FAIL %s\n", t); }
   printf("%d of %d right\n", n - bad, n);
