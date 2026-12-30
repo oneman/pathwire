@@ -498,7 +498,7 @@ CMD(tryout)
     const char *leg = argc > 2 ? argv[i + 2] : TRIP[i]; cmd(leg);
     for (f = 0; f < 100 && (f < 60 || fl.on); f++) {
       V3 a = view.eyed, d; double h = fmax(view.eyealt - view.ground, .01); int k; cmd_frame(1 / 60. * (fl.on ? 2 : 1)); render_fast(px, win_w, win_h, win_w, 2, 5); k = render_holes(); n++; if (k) { bad++; holes += k; }
-      if (argc > 1 && n % (argc > 2 ? 10 : 25) == 0) { char s[600]; if (rt_on) rt_read(px, win_w); snprintf(s, sizeof s, "%s/%04d.png", argv[1], n); png_write(s, px, win_w, win_h); }
+      if (argc > 1 && n % (argc > 2 ? 10 : 25) < (argc > 2 ? 2 : 1)) { char s[600]; if (rt_on) rt_read(px, win_w); snprintf(s, sizeof s, "%s/%04d.png", argv[1], n); png_write(s, px, win_w, win_h); }
       d = vsub(view.eyed, a); if (n > 1) jump = fmax(jump, vlen(d) / fmax(h, view.eyealt - view.ground)); sum += render_ms; worst = fmax(worst, render_ms); late += render_ms > 34;
     }
     if (*leg == '+') { char b[32]; snprintf(b, sizeof b, "-%s", leg + 1); cmd(b); }

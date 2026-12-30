@@ -575,6 +575,7 @@ void main() {
       vec2 S = vec2(textureSize(ptaa, 0)), c0 = floor(t - .5) + .5, f = t - c0, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2, u0 = (c0 - 1.) / S, u3 = (c0 + 2.) / S, u12 = (c0 + w2 / w12) / S;
       vec4 r = vec4(textureLod(ptaa, vec2(u12.x, u0.y), 0.).rgb, 1) * w12.x * w0.y + vec4(textureLod(ptaa, vec2(u0.x, u12.y), 0.).rgb, 1) * w0.x * w12.y + vec4(textureLod(ptaa, u12, 0.).rgb, 1) * w12.x * w12.y + vec4(textureLod(ptaa, vec2(u3.x, u12.y), 0.).rgb, 1) * w3.x * w12.y + vec4(textureLod(ptaa, vec2(u12.x, u3.y), 0.).rgb, 1) * w12.x * w3.y;
       o = clamp(ycc(max(r.rgb / r.a, vec3(0))), max(m - v, lo), min(m + v, hi)); k = clamp(.11 * w * (up.x < .99 ? 1. : .8), .015, .2);
+      { float age = imageLoad(mom, i0).z; if (age > 0. && age < 4. && imageLoad(gZ, i0).y < 16.) k = max(k, .8 / age); }      // ground that something was in front of until now
     }
   }
   imageStore(taa, p, vec4(rgb(k < 1. ? mix(o, now, k) : now), 1));
