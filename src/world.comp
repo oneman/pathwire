@@ -310,7 +310,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     s.alb *= max(.3, 1. + k * g); if (cls == 3 || cls == 4) s.alb = mix(s.alb, lin(0xa39c62u) * (1. + .3 * g), clamp(vnoise(IX, IY, 1. / 37.0) * 1.3 - .5, 0., .6));
     if (fp < .12 && cls != 7) {                                     // close up it is not flat: blades, clods, gravel
       vec2 t = vec2(0); float l = .007; for (int i = 0; i < 5; i++, l *= 2.7) if (l > fp * 2.) t += dnoise(IX, IY, 1. / l) * .24 * smoothstep(.5, .1, l) * smoothstep(2., 5., l / fp);
-      s.n = normalize(s.n - (east * t.x + north * t.y));
+      t /= 1. + 1.6 * length(t); s.n = normalize(s.n - (east * t.x + north * t.y));
     }
   }
   if (p.nseg > 0 && F.roads > 0.) {
@@ -389,7 +389,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   double A_ = double(a), B_ = double(b);
   switch (p.mat) {
   case 2: case 7: if (f < 4 || f == 6) { vec4 w = wall(p.mat, c, a, b, fp, e.seed); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } else s.alb = c * (1. + .1 * grit(A_, B_, max(fp, .001))); break;
-  case 1: s.f0 = c * .9; s.alb = vec3(0); s.rough = .22; s.f0 *= 1. + .10 * (vnoise(A_ / double(max(fp * 40., .02)), B_ / double(max(fp * 1.5, .00012))) - .5); break;
+  case 1: s.f0 = c * .9; s.alb = vec3(0); s.rough = .30; s.f0 *= 1. + .10 * (vnoise(A_ / double(max(fp * 40., .02)), B_ / double(max(fp * 1.5, .00012))) - .5); break;
   case 6: s.f0 = vec3(.05); s.rough = .01; s.alb = c * .4; break;
   case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
   case 11: if (fp < .4) { float u = fract((a + b) / 2.4), v = fract((a - b) / 2.4); if (!(u < .12 || v < .12)) s.alb = c * .42; } else s.alb = c * .55; break;
@@ -441,6 +441,7 @@ vec3 toward_sun() { float r = sqrt(rnd()) * .00465, a = 2. * PI * rnd(); return 
 void axes(vec3 n, out vec3 t, out vec3 b) { float s = n.z >= 0. ? 1. : -1., a = -1. / (s + n.z), c = n.x * n.y * a; t = vec3(1. + s * n.x * n.x * a, s * c, -s * n.x); b = vec3(c, s + n.y * n.y * a, -n.y); }
 
 #if defined(TRACE)
+const float DULL = .35;       // brushed metal: how much of the light it scatters all over, and does not mirror
 vec3 sun_on(vec3 up) { float s = dot(up, F.sun); return SUN * sun_through(0., s); }
 // light leaving something met by a ray that is not from the eye
 vec3 glance(vec3 o, vec3 d, float t0, float cone, out float t) {
@@ -475,13 +476,13 @@ void main() {
     float c = clamp(dot(-d, s.n), 0., 1.), fr = pow(1. - c, 5.), a2, nh, al; vec3 hv = normalize(F.sun - d);
     al = max(s.rough * s.rough, 2e-4); if (h.kind == 1) al = max(s.rough * .72, .004); a2 = al * al; nh = clamp(dot(hv, s.n), 0., 1.);
     if (vis > 0.) { float dd = nh * nh * (a2 - 1.) + 1., D = a2 / (PI * dd * dd), k = al / 2., V = .25 / max((c * (1. - k) + k) * (nl * (1. - k) + k), .02); own += min(PI * D * V * nl * (s.f0 + (1. - s.f0) * pow(1. - clamp(dot(hv, -d), 0., 1.), 5.)), vec3(60.)) * sunc; }
-    if (metal) nl = 0.; else { Fr = s.f0 + (1. - s.f0) * fr * (1. - .7 * clamp(s.rough * 1.5, 0., 1.)); if (max(Fr.x, Fr.y) < .012) Fr = vec3(0); else if (far || F.eyealt > 3e4) { own += Fr * base * (h.kind == 1 ? .55 + .5 * fr : .6); s.alb *= 1. - Fr; Fr = vec3(0); } else s.alb *= 1. - Fr; }
+    if (metal) nl *= DULL; else { Fr = s.f0 + (1. - s.f0) * fr * (1. - .7 * clamp(s.rough * 1.5, 0., 1.)); if (max(Fr.x, Fr.y) < .012) Fr = vec3(0); else if (far || F.eyealt > 3e4) { own += Fr * base * (h.kind == 1 ? .55 + .5 * fr : .6); s.alb *= 1. - Fr; Fr = vec3(0); } else s.alb *= 1. - Fr; }
   }
   bool skip = !far && F.n == 0u && ((px_.x + px_.y + F.frame) & 1u) != 0u;       // while moving, every other pixel; its neighbours' will do
   if (far) E = base * (.55 + .45 * nu); else if (skip) E = vec3(-1);
   else {                                                            // one ray for the light from everything that is not the sun
     vec3 t, b; float r1 = rnd(), r2 = 2. * PI * rnd(); axes(metal ? s.n : s.g, t, b);
-    if (metal) { float q = s.rough * s.rough, c = sqrt((1. - r1) / (1. + (q * q - 1.) * r1)), z = sqrt(max(1. - c * c, 0.)); w = reflect(d, normalize((t * cos(r2) + b * sin(r2)) * z + s.n * c)); if (dot(w, s.n) <= 0.) w = mirror; }
+    if (metal && rnd() > DULL) { float q = s.rough * s.rough, c = sqrt((1. - r1) / (1. + (q * q - 1.) * r1)), z = sqrt(max(1. - c * c, 0.)); w = reflect(d, normalize((t * cos(r2) + b * sin(r2)) * z + s.n * c)); if (dot(w, s.n) <= 0.) w = mirror; }
     else { float q = sqrt(r1); w = normalize((t * cos(r2) + b * sin(r2)) * q + s.g * sqrt(max(1. - r1, 0.))); }
   }
   for (int i = far || skip ? 1 : 0; i < (Fr.x > 0. ? 2 : 1); i++) { float tt; vec3 L = glance(o, i == 0 ? w : mirror, 0., i == 0 ? .03 : max(s.rough * .5, .002), tt); if (i == 0) E = min(L, vec3(8.)); else own += Fr * min(L, vec3(20.)); }
