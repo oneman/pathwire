@@ -102,7 +102,7 @@ enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WIND
 extern const char *const MAT_NAME[NMAT];
 typedef struct {
   int kind, mat, rule;                   /* rule: 1 inches in 1/16, 2 millimetres, 3 yards painted across a field */
-  uint32_t color, ink;
+  uint32_t color, ink; double narrow;     /* narrow: a board's letters this much narrower than usual, 0 as usual */
   mpq_t qp[3], qs[3], qt[2];             /* exact: place of the middle of the base, size, size of the top */
   double p[3], s[3], t[2];               /* the same, rounded */
   double yaw, pitch, roll;

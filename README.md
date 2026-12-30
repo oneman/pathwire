@@ -93,6 +93,7 @@ Things you put down with the cursor rest on what is under it: a table, a roof, a
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
+* The Ford class carrier's deck, elevators, catapults, wires and island are where an overhead photo of CVN 78 has them, to about half a metre. How high things on her sides and island stand is by eye.
 
 To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mountain` where the ground is steep). Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
 

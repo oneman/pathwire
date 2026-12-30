@@ -20,7 +20,7 @@ want "a new kind of thing"                 'clear; goto jamestown; def slab "a s
 want "a bad shape is refused"              'def z "q"; blob 0 0 0; }' 'no such shape'
 want "a shape that ends as another"        'clear; goto jamestown; def hull "a hull"; loft 0 2ft  -1ft 0 1ft 0 0 6ft  -2ft 0 2ft 0 0 8ft; }; add hull h; info h' '8 ft 0 in long, 4 ft 0 in wide, 2 ft 0 in high'
 want "but not with a corner missing"       'def z "q"; loft 0 1m  0 0 1 0 1 1 0 1  0 0 1 0 1 1; }' 'as many corners'
-want "the carrier is her published size"   'info ford' '1106 ft long, 256 ft wide, 250 ft high'
+want "the carrier, nets and platforms and all" 'info ford' '1113 ft long, 286 ft wide, 250 ft high'
 want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
 want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
 want "a file of commands is done"          'clear; exec world/jamestown.cfg; goto jamestown; add discovery d; info d' '66 ft long over her spars'
@@ -34,6 +34,9 @@ for w in 1 2 3 4 5; do printf 'clear\n%s\nadd ruler r lat=37.2342 lon=-76.7826\n
 want "letter paper is 11 in long"          "$here; add letter p; info p" '11 in long, 8-1/2 in wide'
 want "cardstock is 9 thousandths thick"    "$here; add cardstock p; info p" '0.009 in high'
 want "paper lies on the table, 30 in up"   "$here; $table; add letter p; put p table; dist p table" 'straight through 762 mm  2 ft 6 in'
+tub='def tub "a tub"; loft 0 30in  -1 -1  1 -1  1 1  -1 1   -.5 -.5  .5 -.5  .5 .5  -.5 .5; }; add tub tub lat=37.2341 lon=-76.7826'
+want "a shape that ends as another holds it" "$here; $tub; add letter p; put p tub; dist p tub" 'straight through 762.1 mm  2 ft 6 in'
+want "halfway down its sloping side too"   "$here; $tub; add letter p; put p tub; move p 0 0.75m; dist p tub" 'straight through 840.6 mm'
 want "and on the ground if the table goes" "$here; $table; add letter p; put p table; move table 5m 0; dist p table" 'straight through 5.00 m'
 said
 want "a sheet is placed and written on"    'add letter p text="stay|put" lat=37.23410123456789012345 lon=-76.7826 on=table; del r; keep' 'kept: 1 thing' "$t/w1.cfg"
