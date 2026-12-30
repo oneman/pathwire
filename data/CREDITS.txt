@@ -18,6 +18,8 @@ What is in data/, and whose it is. tools/bake.py made all of it from these.
 lines.pwv  roads; rivers, state and county lines
     Roads: Overture Maps Foundation, transportation theme, release 2026-12-16.0, which for roads is
     (c) OpenStreetMap contributors, under the Open Database License (ODbL) 1.0. https://www.openstreetmap.org/copyright
+    How many lanes, and some numbers: tags of the same ways in OpenStreetMap's planet file of 2026-12-07,
+    from s3://osm-planet-us-west-2, (c) OpenStreetMap contributors, ODbL 1.0
     Rivers, states, counties: Natural Earth (public domain), https://www.naturalearthdata.com
 
 blocks.pwb  plain buildings

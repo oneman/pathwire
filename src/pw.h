@@ -75,7 +75,7 @@ typedef struct {
   double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
   void *mip[16]; int mw[16], mh[16];
 } Layer;
-typedef struct { int cls, name, n; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs */
+typedef struct { int cls, name, n, lanes, ramp; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does */
 typedef struct {                         /* a building: a footprint and a height */
   const char *name;
   int nring, n, ntri; int *ring; float *pt; unsigned short *tri;   /* east north pairs about the middle */

@@ -17,7 +17,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
     make
     ./pathwire
 
-`make check` tests the numbers and the commands. The Makefile has the package names for Arch and Fedora.
+`make check` tests the numbers and the commands, and drives the interstate from the shipyard to DC and back to see that it is all there. The Makefile has the package names for Arch and Fedora.
 
     ./pathwire WORLD.cfg                         start in another world
     ./pathwire --shot a.png 1920x1080 --exec "goto shipyard 2km 20 65"      a picture, no window needed
@@ -73,6 +73,7 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
 
 * Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 10 m in the yard itself. The rest of the world is crude.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
+* I-64, I-95, I-395 and I-664 have the lanes the map says, 12 ft each, and standard shoulders. Other roads are one width for their kind. All of them lie on the ground: no bridges or overpasses yet.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 

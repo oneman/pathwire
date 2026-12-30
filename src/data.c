@@ -149,7 +149,7 @@ static void load_lines(const char *path)
     unsigned short a[2]; uint32_t c; int64_t x = 0, y = 0; Line *l = &lines[i]; int32_t d[2];
     memcpy(a, p, 4); memcpy(&c, p + 4, 4); p += 8;
     if (c > (size_t)(e - p) / 8 || a[1] >= hd[0]) break;
-    l->cls = a[0]; l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
+    l->cls = a[0] & 255; l->lanes = a[0] >> 8 & 15; l->ramp = a[0] >> 12 & 1; l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
     for (j = 0; j < (int)c; j++, p += 8, pt += 2) {
       memcpy(d, p, 8); x += d[0]; y += d[1]; pt[0] = y * 1e-6; pt[1] = x * 1e-6;
       l->la0 = fmin(l->la0, pt[0]); l->la1 = fmax(l->la1, pt[0]); l->lo0 = fmin(l->lo0, pt[1]); l->lo1 = fmax(l->lo1, pt[1]);
