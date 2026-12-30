@@ -361,7 +361,11 @@ static void boxes(Mesh *s)                                                   /* 
 {
   int l, i, j, k; for (l = 0; l < 3; l++) {
     int of = l ? (s->ntri + (1 << 3 * l) - 1) >> 3 * l : 3 * s->ntri, by = l ? 8 : 24, n = (of + by - 1) / by; float (*b)[2][3] = s->box[l] = malloc(n * sizeof *b + 1);
-    for (i = 0; i < n; i++) { for (k = 0; k < 3; k++) { b[i][0][k] = 1e30f; b[i][1][k] = -1e30f; } for (j = by * i; j < of && j < by * (i + 1); j++) for (k = 0; k < 3; k++) { b[i][0][k] = fminf(b[i][0][k], l ? s->box[l - 1][j][0][k] : s->v[j][k]); b[i][1][k] = fmaxf(b[i][1][k], l ? s->box[l - 1][j][1][k] : s->v[j][k]); } }
+    for (i = 0; i < n; i++) {
+      float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }; int end = by * (i + 1) < of ? by * (i + 1) : of;
+      for (j = by * i; j < end; j++) { const float *p = l ? s->box[l - 1][j][0] : s->v[j], *q = l ? s->box[l - 1][j][1] : p; for (k = 0; k < 3; k++) { lo[k] = p[k] < lo[k] ? p[k] : lo[k]; hi[k] = q[k] > hi[k] ? q[k] : hi[k]; } }
+      memcpy(b[i][0], lo, sizeof lo); memcpy(b[i][1], hi, sizeof hi);
+    }
   }
 }
 static int hit_box(const float b[2][3], const double *o, const double *inv, double most_)
@@ -441,7 +445,7 @@ static void find_objects(void)
   for (i = 0; i < nents; i++) {
     Ent *e = &ents[i]; const Def *d = &defs[e->def]; uint64_t key; Mesh *s; ent_mesh[i] = -1; if (!d->npart) continue;
     key = def_key(d, e); for (k = 0; k < nmesh && mesh[k]->key != key; k++) ;
-    if (k == nmesh) { if (nmesh == cmesh) mesh = realloc(mesh, (cmesh = cmesh ? 2 * cmesh : 64) * sizeof *mesh); s = mesh[nmesh++] = calloc(1, sizeof *s); s->key = key; tn = 0; for (n = 0; n < d->npart; n++) part_mesh(&d->part[n], e, n); s->ntri = tn; s->v = malloc(tn * 36 + 1); s->tri = malloc(tn * 4 + 1); memcpy(s->v, tv, tn * 36); memcpy(s->tri, ti, tn * 4); boxes(s); }
+    if (k == nmesh) { if (nmesh == cmesh) mesh = realloc(mesh, (cmesh = cmesh ? 2 * cmesh : 64) * sizeof *mesh); s = mesh[nmesh++] = calloc(1, sizeof *s); s->key = key; tn = 0; for (n = 0; n < d->npart; n++) part_mesh(&d->part[n], e, n); s->ntri = tn; s->v = malloc(tn * 36 + 1); s->tri = malloc(tn * 4 + 1); memcpy(s->v, tv, tn * 36); memcpy(s->tri, ti, tn * 4); }
     s = mesh[k]; if (!s->ntri) continue;
     ent_mesh[i] = k; if (!s->used) { s->used = 1; s->part0 = ngpart; for (n = 0; n < d->npart; n++) part_record(d, &d->part[n], e); }
     if (!s->m.chunk) {
@@ -787,6 +791,7 @@ int rt_pick(double x, double y, int w, int h, Pick *p)
   for (i = 0; i < nents; i++) {
     const Ent *e = &ents[i]; const Mesh *s; V3 O, D; if (e->hide || !ent_mesh || (k = ent_mesh[i]) < 0 || !hit_ball(vadd(e->rel, e->mid), e->r, d, best)) continue;
     s = mesh[k]; O = v3(-vdot(e->rel, e->bx) / e->sc[0], -vdot(e->rel, e->by) / e->sc[1], -vdot(e->rel, e->bz) / e->sc[2]); D = v3(vdot(d, e->bx) / e->sc[0], vdot(d, e->by) / e->sc[1], vdot(d, e->bz) / e->sc[2]);
+    if (!s->box[0]) boxes(mesh[k]);
     { double o[3] = { O.x, O.y, O.z }, inv[3] = { 1 / D.x, 1 / D.y, 1 / D.z }; int a, b, c;
       for (a = 0; a << 9 < s->ntri; a++) if (hit_box(s->box[2][a], o, inv, best)) for (b = 8 * a; b < 8 * a + 8 && b << 6 < s->ntri; b++) if (hit_box(s->box[1][b], o, inv, best)) for (c = 8 * b; c < 8 * b + 8 && c << 3 < s->ntri; c++) if (hit_box(s->box[0][c], o, inv, best))
         for (j = 8 * c; j < 8 * c + 8 && j < s->ntri; j++) { t = hit_tri(O, D, s->v[3 * j], s->v[3 * j + 1], s->v[3 * j + 2]); if (t > view.near && t < best) { best = t; kind = 2; id = i; } } }

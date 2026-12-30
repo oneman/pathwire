@@ -94,7 +94,7 @@ static int seen(Fb *f, double x, double y, double d, double slack) { Pick p; if 
 
 static int behind_earth(V3 p)                                               /* is the round of the earth in the way? Hills are not asked */
 {
-  double r = WGS_A - 300, q = r - (WGS_A - WGS_B), a, b, c; V3 o = v3(view.eyed.x / r, view.eyed.y / r, view.eyed.z / q), d = v3(p.x / r, p.y / r, p.z / q);
+  double r = WGS_A - 20, q = r - (WGS_A - WGS_B), a, b, c; V3 o = v3(view.eyed.x / r, view.eyed.y / r, view.eyed.z / q), d = v3(p.x / r, p.y / r, p.z / q);
   a = vdot(d, d); b = -vdot(o, d); c = vdot(o, o) - 1; return c > 0 && b > 0 && b < a && b * b > a * c;
 }
 
