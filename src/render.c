@@ -233,7 +233,6 @@ static const float LINE_HW[10] =   { 6.5f, 5.5f, 5.f, 4.2f, 3.6f, 3.2f, 12.f, 0,
 static const float LINE_PX[10] =   { 1.1f, .95f, .75f, .6f, .5f, .45f, .55f, .6f, .45f, .4f };   /* never thinner than this, pixels */
 static const float LINE_FAR[10] =  { 1500, 300, 70, 40, 14, 9, 900, 6000, 500, 20 };              /* gone once a pixel is this many m */
 
-#define UP 3.5f                                                              /* roads on bridges are drawn up there while a pixel is no more than this many m, from further off flat on the ground */
 #define LANE 3.6576f                                                         /* 12 ft; on a ramp 16 ft */
 static void line_sides(const Line *l, float *left, float *right)             /* the lanes, then what is paved beside them: 4 ft on the left, or 10 from three lanes up, and 10 on the right */
 {

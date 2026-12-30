@@ -109,7 +109,7 @@ static int under(double x, double y, int but, Pick *p)
     g = vdot(ray, q->f.u); if (g > -1e-6) continue;
     a = (q->h - vdot(o, q->f.u)) / g; o = vmad(o, ray, a); if (a > 0 && a < best && in_outline(q, vdot(o, q->f.e), vdot(o, q->f.n))) { best = a; p->kind = 3; p->i = i; }
   }
-  if (VAR(V_ROADS) && !rt_on && (k = slab_under(view.eyed, ray, &a)) >= 0 && slabs[k].kind <= S_BANK && a < best) { best = a; p->kind = 4; p->i = k; }      /* not while rays are traced: that picture has no bridges yet */
+  if (VAR(V_ROADS) && (k = slab_under(view.eyed, ray, &a)) >= 0 && slabs[k].kind <= S_BANK && a < best) { best = a; p->kind = 4; p->i = k; }
   on_deck = p->kind == 4;
   if (!p->kind) return 0;
   p->dist = best; p->rel = vmul(ray, best); geodetic(vadd(view.eyed, p->rel), &p->lat, &p->lon, &p->alt);

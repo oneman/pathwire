@@ -100,6 +100,7 @@ extern Line *lines; extern int nlines; extern const char **line_names;
 extern Block *blocks; extern int nblocks; extern Node *nodes; extern int *block_order;
 int    slab_under(V3 at, V3 way, double *t);         /* the nearest top a ray from at meets, t of its way along; -1 none */
 int    deck_top(double lat, double lon, double *h, V3 *n);   /* how high the topmost road on a bridge or a bank is there, and which way it faces; 0 = none */
+#define UP 3.5f                          /* roads on bridges are drawn up there while a pixel is no more than this many m, from further off flat on the ground; as in world.comp */
 extern Slab *slabs; extern int nslabs; extern Bridge *bridges; extern int nbridges; extern Node *slab_nodes; extern int *slab_order;
 int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
