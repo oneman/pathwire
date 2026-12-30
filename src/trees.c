@@ -62,7 +62,7 @@ int trees_in(double lat0, double lon0, double dla, double dlo, Tree **out)
 double canopy(double la, double lo, double res)
 {
   double fade = clampd((160 - res) / 80, 0, 1); int c; if (fade <= 0) return 0;
-  c = cover_at(la, lo, res); if ((c != C_TREE && c != C_MANGROVE) || (res < 60 && near_block(la, lo, 5))) return 0;
+  c = cover_at(la, lo, res); if ((c != C_TREE && c != C_MANGROVE) || (c == C_TREE && water_at(la, lo, res) > .45) || (res < 60 && near_block(la, lo, 5))) return 0;
   return fade * (13 + 5 * (noise2(lo * 88000 / 23, la * 111000 / 23) - .5) + 6 * (h2((int64_t)floor(la * 1e6), (int64_t)floor(lo * 1e6), 9) - .5));
 }
 /* which points of a grid of (m + 1) x (m + 1) over mx x my metres have to be clear of trees for a road to lie on the ground */
