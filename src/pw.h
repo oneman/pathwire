@@ -104,7 +104,7 @@ int    deck_top(double lat, double lon, double *h, V3 *n);   /* how high the top
 extern Slab *slabs; extern int nslabs; extern Bridge *bridges; extern int nbridges; extern Node *slab_nodes; extern int *slab_order;
 int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
-double water_at(double lat, double lon, double res);   /* 0..1 */
+double shore_at(double lat, double lon);  double water_at(double lat, double lon, double res);   /* 0..1 */
 int    cover_at(double lat, double lon, double res);
 int    surveyed(double lat, double lon);
 float  noise2(double x, double y);                     /* 0..1, smooth, one bump a unit; in render.c */
@@ -252,7 +252,7 @@ int eastern(double utc);
 extern int shooting;
 extern Var vars[];
 #define VAR(i) (vars[i].v)
-extern double world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
+extern double sea_time, world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
 extern int quit, dirty;
 extern double mouse_x, mouse_y; extern int win_w, win_h;
 void cmd_start(void);

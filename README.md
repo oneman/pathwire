@@ -93,6 +93,8 @@ Every pixel is a ray sent out to see what it meets, a second one to the sun, and
 
 What there would be to hear where you are, worked out from what is there and played through PipeWire: wind in your ears, leaves, water at a shore, traffic on the big roads with single cars going by when you stand near, and crickets when the night is warm enough for them. It gets fainter with distance as it should, comes from the side it is on, and thins out with the air, so from space there is nothing.
 
+By the open sea you hear the waves you see: each one roars as it goes over, thumps as it falls on the sand, and hisses as its foam gives out, louder from the side it is on.
+
 There are no recordings; `src/sound.c` makes all of it. How loud each thing is, is a sensible guess and not a measurement.
 
 `u` turns it off and on, `set sound .3` is quieter, and `set wind 12` is a windy day. `listen` says how many decibels of what there are, and `listen FILE.wav 20` records it. Anything can make a sound: `set shipyard sound hum` and `set shipyard loud 90`, in decibels a metre away.

@@ -754,7 +754,7 @@ void rt_stop(void)
 
 /* ------------------------------------------------------------------ a frame */
 static double halton(int i, int b) { double f = 1, r = 0; for (; i > 0; i /= b) r += (f /= b) * (i % b); return r; }
-static int set_now, frames, stills; static uint32_t holes_, sea_; static double sea_t = 100, sea_was; static GFrame last_; static Fix last_eye; static double air_was = -1;
+static int set_now, frames, stills; static uint32_t holes_, sea_; static GFrame last_; static Fix last_eye; static double air_was = -1;
 
 static void find_all(void)                                                   /* where everything is from the eye: the top of the tree */
 {
@@ -811,7 +811,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (history) { memcpy(g.pr, last_.r, 36); memcpy(g.pk, last_.k, 16); memcpy(g.psize, last_.size, 8); f3(g.deye, fix_sub(&view.eye, &last_eye)); } else { memcpy(g.pr, g.r, 36); memcpy(g.pk, g.k, 16); memcpy(g.psize, g.size, 8); }
   f3(g.sun, view.sun); q = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); f3(g.sunu, q); f3(g.sunv, vcross(view.sun, q)); f3(g.up, enu_at(view.eyelat, view.eyelon).u); e = vnorm(v3(view.eyed.x, view.eyed.y, view.eyed.z * WGS_A / WGS_B)); f3(g.eyen, e);
   g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.swell = VAR(V_SWELL);
-  { double t1 = now() * 1e-3, k = VAR(V_SEA); const char *q_ = getenv("PW_SEA"); if (show_ && k > 0) { sea_t = fmod(sea_t + clampd(t1 - sea_was, 0, .25) * k, 9 * 1024) ; g.sea = sea_t + 1; } else g.sea = q_ ? -atof(q_) - 1 : -sea_t - 1; sea_was = t1; }
+  g.sea = show_ && VAR(V_SEA) > 0 ? sea_time : -sea_time;
   g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
   s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;

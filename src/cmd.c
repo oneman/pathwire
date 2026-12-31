@@ -17,7 +17,7 @@
 #include "pw.h"
 
 extern double grid_lat, grid_lon;
-double world_time, time_scale = 0, sun_az = 180, sun_el = 45; int sun_fixed;
+double sea_time = 101, world_time, time_scale = 0, sun_az = 180, sun_el = 45; int sun_fixed;
 int quit, dirty = 1; double mouse_x, mouse_y; int win_w = 1280, win_h = 720;
 static char world_file[512] = "world/mine.cfg", root[512] = ".";
 static Def *making; static char *making_src; static int reading_std, quiet, depth, wiped;
@@ -694,7 +694,7 @@ void cmd_frame(double dt)
     if (!was || !G) cam.ground = g; else if (fabs(d) > h * 2e-4) { cam.ground += d * (1 - exp(-dt / (.12 * G))); dirty = 1; } else cam.ground = g;
     if (cam.walk && cam.ground + cam.up < g + fmin(cam.up, 1.7) * .5) cam.ground = g + fmin(cam.up, 1.7) * .5 - cam.up;
     was = cam.glide = 1; }
-  sound_hear(dt);
+  if (VAR(V_SEA) > 0) sea_time = 1 + fmod(sea_time - 1 + dt * VAR(V_SEA), 9 * 1024); sound_hear(dt);
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
   runs_tick(dt);
 }
@@ -718,6 +718,7 @@ void cmd_start(void)
     "pad1 fly", "pad2 goto .", "pad3 sun now", "pad4 select next", "pad5 +sink", "pad6 +rise", "pad10 goto shipyard 9km 20 55", "padleft sun -15m", "padright sun +15m", "padup +in", "paddown +out" };
   size_t i; const char *r = getenv("PATHWIRE");
   if (r) snprintf(root, sizeof root, "%s", r);
+  if ((r = getenv("PW_SEA"))) sea_time = fmax(atof(r), 0) + 1;
   geo_init(&cam.at); geo_setd(&cam.at, 37.27, -76.7, 0); cam.dist = 20000; cam.tilt = 45; cam.fov = 50; view.fy = 700;
   { time_t t = time(NULL); int z = eastern(t) * 3600; world_time = floor((t - z) / 86400.) * 86400 + z + 10.5 * 3600; }        /* today at half past ten, eastern */
   for (i = 0; i < sizeof K / sizeof *K; i++) cmdf("bind %s", K[i]);
