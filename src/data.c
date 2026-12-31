@@ -191,7 +191,8 @@ static void load_lines(const char *path)
     unsigned short a[2]; uint32_t c; int64_t x = 0, y = 0; Line *l = &lines[i]; int32_t d[2];
     memcpy(a, p, 4); memcpy(&c, p + 4, 4); p += 8;
     if (c > (size_t)(e - p) / 8 || a[1] >= hd[0]) break;
-    l->cls = a[0] & 255; l->lanes = a[0] >> 8 & 15; l->ramp = a[0] >> 12 & 1; l->up = a[0] >> 13 & 1; l->under = a[0] >> 14 & 1; l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
+    l->cls = a[0] & 255; l->lanes = a[0] >> 8 & 15; l->ramp = a[0] >> 12 & 1; l->up = a[0] >> 13 & 1; l->under = a[0] >> 14 & 1; if (l->cls && l->ramp) l->wide = l->lanes * .5f, l->lanes = 0, l->ramp = 2;      /* 2: nothing painted on it */
+    l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
     for (j = 0; j < (int)c; j++, p += 8, pt += 2) {
       memcpy(d, p, 8); x += d[0]; y += d[1]; pt[0] = y * 1e-6; pt[1] = x * 1e-6;
       l->la0 = fmin(l->la0, pt[0]); l->la1 = fmax(l->la1, pt[0]); l->lo0 = fmin(l->lo0, pt[1]); l->lo1 = fmax(l->lo1, pt[1]);
@@ -440,7 +441,7 @@ static void load_decks(const char *path)
   for (i = 0; i < hd[0]; i++) {
     unsigned char *h = r + 12 + (size_t)i * 16; float w[2]; uint32_t c; memcpy(w, h + 4, 8); memcpy(&c, h + 12, 4);
     if (c > pts - at) break;
-    stretch(q + at, c, h[0] > 9 ? 5 : h[0], h[1], h[2], fmax(w[0], 1), fmax(w[1], 1)); at += c;
+    stretch(q + at, c, h[0] > 9 ? 5 : h[0], h[2] == 2 ? 0 : h[1], h[2], fmax(w[0], 1), fmax(w[1], 1)); at += c;
   }
   for (i = 0; i < hd[2]; i++, p += 20) {
     int32_t c[2], t; int16_t o[4]; double la, lo, L, R, w, u[2], x, g, z, x0, y0; int cols; memcpy(c, p, 8); memcpy(o, p + 8, 8); memcpy(&t, p + 16, 4);

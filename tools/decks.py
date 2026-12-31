@@ -20,6 +20,7 @@ def lon_m(la): la = np.radians(la); return np.radians(6378137. * np.cos(la) / np
 
 def sides(cls, lanes, ramp):                                       # line_sides() in render.c
     if not lanes: return HW[cls], HW[cls]
+    if ramp == 2: return lanes / 2, lanes / 2                      # nothing painted on it: how wide it is, see plain() in bake.py
     h = lanes * (4.8768 if ramp and lanes == 1 else 3.6576) / 2
     return h + (3.048 if lanes > 2 else 1.2192), h + (2.4384 if ramp else 3.048)
 

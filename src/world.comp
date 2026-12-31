@@ -238,7 +238,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Seg
 float cov(float x, float hw, float fp) { return clamp((min(hw, x + fp / 2.) - max(-hw, x - fp / 2.)) / fp, 0., 1.); }     // how much of a pixel fp across a stripe 2 hw wide covers
 float dashes(float along, float fp) { float u = mod(along, 12.192) - 1.524; return cov(u, 1.524, fp) + cov(u - 12.192, 1.524, fp); }
 vec3 line_color(Seg g, float d, float along, float fp, out float a) {          // d: how far left of its line, m
-  int cls = int(g.cls); float least = LINE_PX[cls] * (g.ramp > 0. ? .65 : 1.) * fp, l = max(g.left, least), r = max(g.right, least), k = clamp(max((1.4 - fp) / .8, (2500. - F.eyealt) / 1500.), 0., 1.); vec3 c = lin(LINE_COL[cls]);
+  int cls = int(g.cls); float least = LINE_PX[cls] * (g.ramp == 1. ? .65 : 1.) * fp, l = max(g.left, least), r = max(g.right, least), k = clamp(max((1.4 - fp) / .8, (2500. - F.eyealt) / 1500.), 0., 1.); vec3 c = lin(LINE_COL[cls]);
   a = cov(d - (l - r) / 2., (l + r) / 2., fp) * clamp((LINE_FAR[cls] - fp) / (.3 * LINE_FAR[cls]), 0., 1.);
   if (cls == 7 || cls == 8) { a *= .6; return c; }
   if (cls == 6) { a *= .9; return c; }
@@ -247,12 +247,12 @@ vec3 line_color(Seg g, float d, float along, float fp, out float a) {          /
     vec3 s = mix(lin(0x8a8379u) * (1. + .35 * grit(double(d), double(along), max(fp, .004))), lin(0x5a5048u), t); return mix(c, mix(s, lin(0xa39a90u), cov(abs(d) - .7535, .036, fp)), q);
   }
   if (k > 0.) {
-    vec3 q = lin(cls < 2 ? 0x626261u : 0x545456u) * (1. + .16 * grit(double(d), double(along), max(fp, .002))); float w = 0., y = 0.;
+    vec3 q = lin(g.ramp == 2. ? 0x857a68u : cls < 2 ? 0x626261u : 0x545456u) * (1. + .16 * grit(double(d), double(along), max(fp, .002))); float w = 0., y = 0.;
     if (g.lanes > 0.) {                                             // yellow on the left, white on the right, dashes between lanes
       float lw = g.ramp > 0. && g.lanes == 1. ? 4.8768 : 3.6576, h = g.lanes * lw / 2., i = floor(d / lw + g.lanes / 2. + .5); if (abs(d) > h) q *= 1.12;
       y = cov(d - h, .076, fp); w = cov(d + h, .076, fp); if (i > 0. && i < g.lanes) w = max(w, cov(d - (i - g.lanes / 2.) * lw, .076, fp) * dashes(along, 3. * fp));
       if (abs(d) < h) q *= 1. - .09 * smoothstep(.55, .2, abs(abs(fract(d / lw + g.lanes / 2.) - .5) * lw - .85));     // where wheels run
-    } else {
+    } else if (g.ramp != 2.) {
       float e = g.left - abs(d);
       if (cls <= 1) { w = max(cov(e - 1.8, .06, fp), cov(d, .06, fp) * dashes(along, 3. * fp)); if (e < 1.5) q *= 1.12; } else if (cls <= 4) { y = cov(abs(d) - .1, .05, fp); w = cov(e - .3, .05, fp); }
       if (cls < 6) q *= 1. - .09 * smoothstep(.55, .2, abs(abs(abs(d) - min(1.8, g.left * .5)) - .85));
@@ -411,12 +411,12 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     for (uint i = cell.v[ce]; i < cell.v[ce + 1]; i++) {            // the two that matter most here: by kind, a ramp under its road, then by how far in we are
       int id = int(cell.v[401u + i]); Seg g = SS.v[id]; int c = int(g.cls); if (fp > LINE_FAR[c] || (g.on_ > 0. && fp < UP)) continue; vec2 e = g.b - g.a, w = at - g.a; float t = clamp(dot(w, e) / (g.len * g.len), 0., 1.), dd, in_, q; w -= t * e;
       dd = length(w) * (e.x * w.y - e.y * w.x < 0. ? -1. : 1.);
-      if (lit > 0. && c < 6 && fp < 30.) {                          // a lamp every 80 feet, on one side and then the other, 7 m up
+      if (lit > 0. && c < 6 && g.ramp < 2. && fp < 30.) {                          // a lamp every 80 feet, on one side and then the other, 7 m up
         float n = floor((g.s0 + t * g.len) / 24.384); vec2 u = e / g.len, v = vec2(-u.y, u.x);
         for (int j = -1; j <= 1; j++) { float m = n + float(j), si = mod(m, 2.) < .5 ? 1. : -1., q_ = (m + .5) * 24.384 - g.s0; if (q_ < 0. || q_ >= g.len) continue; vec2 r = at - g.a - u * q_ - v * si * ((si > 0. ? g.left : g.right) + 1.); lamp += max(1.028 * pow(1. + dot(r, r) / 49., -1.5) - .028, 0.); }
       }
       in_ = max(dd > 0. ? g.left : g.right, LINE_PX[c] * fp) + fp / 2. - abs(dd); if (in_ <= 0.) continue;
-      q = in_ - 1e5 * (2. * g.cls + g.ramp); if (q <= key.y) continue;
+      q = in_ - 1e5 * (2. * g.cls + (g.ramp == 1. ? 1. : 0.)); if (q <= key.y) continue;
       if (q > key.x) { top.y = top.x; key.y = key.x; off.y = off.x; run.y = run.x; top.x = id; key.x = q; off.x = dd; run.x = g.s0 + t * g.len; } else { top.y = id; key.y = q; off.y = dd; run.y = g.s0 + t * g.len; }
     }
     for (int j = 1; j >= 0; j--) if (top[j] >= 0) { Seg g = SS.v[top[j]]; float a; vec3 r = line_color(g, off[j], run[j], fp, a); a *= 1. - over_; if (lit > 0. && g.cls < 6.) glow += .13 * a * smoothstep(8., 30., fp) * min(1., .2 + (g.left + g.right) / (LINE_PX[int(g.cls)] * fp * 2.)); s.alb = mix(s.alb, r, a); s.id = 3 + int(g.cls); if (g.cls == 6.) { s.f0 = vec3(.02 * a); s.rough = .1; } if (fp < 2. && g.cls < 6.) s.n = normalize(mix(s.n, s.up, .6 * a)); }
@@ -461,7 +461,24 @@ vec4 wall(int mat, vec3 c, float a, float b, float fp, float seed) {
     if (y > .28 && y < .80 && x > .27 && x < .73) { bool fr = abs(x - .5) < .012 || abs(y - .54) < .01; return fr ? vec4(mix(c, lin(0xe8e6deu), k), 0) : vec4(mix(c, vec3(.018, .024, .030) * (.7 + .9 * hash2(uint(int(floor(a / 3.2)) + int(seed * 977.)), uint(int(floor(b / st))))), k), k); }
     if (y > .24 && y < .28 && x > .24 && x < .76) return vec4(mix(c, c * 1.25, k), 0);
   }
+  if (mat == 12 && fp < .1) {                                        // six inches of each board show, and it throws a shadow on the one below
+    float row = floor(b / .1524), y = b / .1524 - row, k = fp < .02 ? 1. : (.1 - fp) / .08;
+    return vec4(c * (1. + k * ((hash2(uint(int(row)), uint(int(seed * 7.))) - .5) * .08 - .10 * (y - .5))) * (y > .9 ? 1. - .5 * k : 1.), 0);
+  }
   return vec4(c, 0);
+}
+vec3 shingles(vec3 c, float a, float b, float fp) {                  // a along the course, b up the roof
+  float row = floor(b / .14), y = b / .14 - row, x = a / .13 + 7.3 * hash2(uint(int(row)), 11u), n = floor(x), k = fp < .02 ? 1. : fp < .12 ? (.12 - fp) / .1 : 0.;
+  c *= 1. + .22 * grit(double(a), double(b), max(fp, .05));
+  return k <= 0. ? c : c * (1. + (hash2(uint(int(n)), uint(int(row))) - .5) * .42 * k) * (y < .1 || x - n < .06 ? 1. - .45 * k : 1.);
+}
+vec4 sash(vec3 c, float a, float b, float w, float h, float fp, float seed) {      // a frame 4 in wide, and in it two sashes of panes about 10 by 13 in. w: how much of it is glass
+  float x = min(a + w / 2., w / 2. - a), y = min(b, h - b), u, v, nx, ny; vec3 g;
+  if (x < .1 || y < .1) return vec4(min(x, y) > .088 && fp < .03 ? c * .6 : c, 0);
+  w -= .28; h -= .28; a += w / 2.; b -= .14; if (a < 0. || a > w || b < 0. || b > h || abs(b - h / 2.) < .02) return vec4(c, 0);
+  nx = max(1., floor(w / .27 + .5)); ny = 2. * max(1., floor(h / .68 + .5)); u = a / w * nx; v = b / h * ny; g = vec3(.018, .024, .030) * (.7 + .9 * hash2(uint(int(floor(u)) + int(seed * 977.)), uint(int(floor(v)))));
+  if (fp > .02) return vec4(mix(g, c, .22), .78);
+  return abs(u - floor(u + .5)) * w / nx < .011 || abs(v - floor(v + .5)) * h / ny < .011 ? vec4(c, 0) : vec4(g, 1);
 }
 
 void object(inout Surf s, Hit h, vec3 d) {
@@ -490,8 +507,13 @@ void object(inout Surf s, Hit h, vec3 d) {
   if ((p.kind == 4 || p.kind == 6) && f == 2) { vec3 gl = vec3(dot(normalize(g), p.bx), dot(normalize(g), p.by), 0); a = (-real.x * gl.y + real.y * gl.x) / max(length(gl), 1e-6); }
   double A_ = double(a), B_ = double(b);
   switch (p.mat) {
-  case 2: case 7: if (f < 4 || f == 6) { vec4 w = wall(p.mat, c, a, b, fp, e.seed); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } else s.alb = c * (1. + .1 * grit(A_, B_, max(fp, .001))); break;
+  case 2: case 7: case 12:
+    if ((p.kind == 4 || p.kind == 6) && p.axis != 122) { a = f == 2 ? real.z : p.axis == 120 ? real.x : real.y; b = p.axis == 120 ? real.y : real.x; f = 2; }      // a gable: its courses lie level too
+    if (f < 4 || f == 6) { vec4 w = wall(p.mat, c, a, b, fp, e.seed); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } else s.alb = c * (1. + .1 * grit(A_, B_, max(fp, .001))); break;
   case 1: s.f0 = c * .9; s.alb = vec3(0); s.rough = .30; s.f0 *= 1. + .10 * (vnoise(A_ / double(max(fp * 40., .02)), B_ / double(max(fp * 1.5, .00012))) - .5); break;
+  case 13: s.alb = shingles(c, a, p.kind == 6 ? b * 1.4 : b, fp); break;
+  case 14: if (f == 2 || f == 3) { vec4 w = sash(c, a, b, p.s.x * e.sc.x, p.s.z * e.sc.z, fp, p.p.x + 3. * p.p.y + 7. * p.p.z); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } break;
+  case 15: s.alb = c * max(.2, 1. + .8 * grit(A_, B_, max(fp, .03))); break;
   case 6: s.f0 = vec3(.05); s.rough = .01; s.alb = c * .4; break;
   case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
   case 11: if (fp < .4) { float u = fract((a + b) / 2.4), v = fract((a - b) / 2.4); if (!(u < .12 || v < .12)) s.alb = c * .42; } else s.alb = c * .55; break;
