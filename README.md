@@ -17,7 +17,6 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | ![Enterprise in Dry Dock 12, under Big Blue](doc/drydock.jpg) | ![Dry docks 10 and 11](doc/docks.jpg) |
 | ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
 | ![Duke of Gloucester Street, Williamsburg](doc/williamsburg.jpg) | ![The Governor's Palace](doc/palace.jpg) |
-| ![The Courthouse of 1770](doc/courthouse.jpg) | ![The old town, house by house](doc/old_town.jpg) |
 | ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
 | ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Paspahegh Town beside the fort](doc/paspahegh.jpg) | ![A house with its mats rolled up](doc/paspahegh_house.jpg) |
