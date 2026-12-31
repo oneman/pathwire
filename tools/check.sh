@@ -23,6 +23,8 @@ want "but not with a corner missing"       'def z "q"; loft 0 1m  0 0 1 0 1 1 0 
 want "the carrier, nets and platforms and all" 'info ford' '1113 ft long, 286 ft wide, 250 ft high'
 want "Dry Dock 12, walls and all"          'info dry_dock_12' '2245 ft long, 325 ft wide'
 want "Big Blue, to the top of its trolley" 'info big_blue' '255 ft high'
+want "the pier at Duck, piles and all"      'info duck_pier' '1871 ft long, 22 ft 3.7 in wide'
+want "and its tower behind the dune"       'dist duck_pier duck_tower' '292'
 want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
 want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
 want "a Powhatan house, mats and all"      'info paspahegh_house_3' '22 ft 10.1 in long, 13 ft 9.2 in wide'

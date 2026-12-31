@@ -37,11 +37,16 @@ lines.pwv  roads; rivers, state and county lines
 blocks.pwb  plain buildings
     Overture Maps Foundation, buildings theme, release 2026-12-16.0: (c) OpenStreetMap contributors, Microsoft,
     Esri Community Maps contributors and others, under ODbL 1.0. https://docs.overturemaps.org/attribution/
-    How high those in the Newport News shipyard are: the laser scan below.
+    How high those in the Newport News shipyard and near the pier at Duck are: the laser scans below.
 
 waterfront.*.pwl  the Newport News shipyard's ground and seawalls, 2 m
     U.S. Geological Survey, 3D Elevation Program, laser scan VA_Norfolk_2013, flown in March 2013 (public domain),
     from s3://usgs-lidar-public. tools/scan.py made these from it. What covers the ground: from shipyard.c.pwl, as above.
+
+duck_beach.*.pwl  the beach and dunes at Duck, 2 m
+    NOAA, laser scan NC_HurFlo_NOAA_12_2020, flown after Hurricane Florence (public domain), from s3://usgs-lidar-public,
+    made by tools/scan.py. It also says which of the trees in duck.c.pwl are bushes. The pier itself (world/duck.cfg) was
+    measured from this one and from the U.S. Geological Survey's NC_Sandy_L14_2014 (public domain).
 
 decks.pwd  bridges near the interstate and the banks up to them
     Where they are and what goes over what: Overture and OpenStreetMap, as above. How high: worked out by tools/decks.py
