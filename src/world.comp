@@ -461,10 +461,10 @@ void bridge(inout Surf s, Hit h, vec3 d) {
 }
 
 void tree(inout Surf s, Hit h, vec3 d) {
-  Cells CC = Cells(F.trees); Cell c = CC.v[h.id & 7]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
-  vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, (h.id & 7) > 2 ? .62 : .55); mat3 m = mat3(h.m);
+  int kind = int(h.id & 7); Cells CC = Cells(F.trees); Cell c = CC.v[kind]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
+  vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, kind == 6 ? .1 : kind > 2 ? .62 : .55); mat3 m = mat3(h.m);
   s.up = normalize(m[2]); s.n = normalize(m * g); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((h.id >> 3) & 0x3fff); s.lift = .02 + s.fp * .3;
-  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = (h.id & 7) > 2 ? mix(vec3(.044, .080, .030), vec3(.072, .108, .038), q2) : mix(vec3(.065, .118, .028), vec3(.145, .165, .042), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .55; s.g = s.up; }
+  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = kind == 6 ? mix(vec3(.062, .100, .038), vec3(.128, .146, .056), q2) : kind > 2 ? mix(vec3(.044, .080, .030), vec3(.072, .108, .038), q2) : mix(vec3(.065, .118, .028), vec3(.145, .165, .042), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .55; s.g = s.up; }
   else s.alb = vec3(.115, .088, .064) * (.8 + .4 * q);
 }
 
