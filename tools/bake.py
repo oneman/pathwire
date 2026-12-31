@@ -8,6 +8,7 @@
     v/bin/python tools/bake.py mountains              the ranges on the far side
     v/bin/python tools/bake.py mountain NAME LAT0 LAT1 LON0 LON1 PER_DEGREE
                                                       any other box, where the ground is steep
+    v/bin/python tools/bake.py surf                   how far out from the beach the sea is, after the layers
     v/bin/python tools/bake.py roads | buildings      vectors only (roads and the bridges near the interstate: some 10 minutes the first time, and 8 GB to look through)
 
 pathwire loads every data/*.pwl it finds and the finest one under a point
@@ -78,11 +79,11 @@ MOUNTAINS = {
 
 # ---------------------------------------------------------------- the layer file
 def write_layer(name, kind, lat1, lon0, per, a, scale=1.0):
-    """kind: h height (int16 * scale m), w water cover 0..255, c land cover class.
+    """kind: h height (int16 * scale m), s how far out from the beach (the same), w water cover 0..255, c land cover class.
     Row 0 is the north edge; sample i sits at (i + .5) / per degrees."""
     a = np.asarray(a)
     h, w = a.shape
-    if kind == 'h':
+    if kind in 'hs':
         q = np.round(a / scale).clip(-32000, 32000).astype(np.int16)
         d = q.copy(); d[1:] = q[1:] - q[:-1]                     # delta up, then left
         e = d.copy(); e[:, 1:] = d[:, 1:] - d[:, :-1]
@@ -439,8 +440,37 @@ def network(got):
 
 def read_layer(name, kind):
     b = open(os.path.join(OUT, '%s.%s.pwl' % (name, kind)), 'rb').read(); _, _, w, h, lat1, lon0, per, scale = struct.unpack('<4sIiidddd', b[:48]); r = np.frombuffer(zlib.decompress(b[64:]), np.uint8); n = w * h
-    if kind != 'h': return r.reshape(h, w).copy(), lat1, lon0, per, 1.
+    if kind not in 'hs': return r.reshape(h, w).copy(), lat1, lon0, per, 1.
     return np.cumsum(np.cumsum((r[:n].astype(np.uint16) | r[n:].astype(np.uint16) << 8).reshape(h, w), 1, dtype=np.uint16), 0, dtype=np.uint16).astype(np.int16) * scale, lat1, lon0, per, scale
+
+# ---------------------------------------------------------------- how far it is to the beach
+SURF = {'coast': (35.80, 36.92, -76.10, -75.20, 1600), 'duck': (36.130, 36.240, -75.790, -75.725, 10800), 'kill_devil': (35.985, 36.050, -75.700, -75.635, 10800)}      # Cape Henry to below Oregon Inlet; two towns
+
+def surf():
+    """Where breakers are: metres out from the beach, less than 0 up the sand, -40 where there is no open sea. Run it after the layers it looks at."""
+    from scipy import ndimage
+    L = [read_layer(n, 'w') for n in ('duck_beach', 'first_flight', 'duck', 'kill_devil', 'peninsula', 'corridor', 'outer_banks', 'virginia')]       # finest first, blended as pathwire blends them
+    def wet(la, lo):
+        have = np.zeros((len(la), len(lo)), np.float32); s = have.copy()
+        for a, lat1, lon0, per, _ in L:
+            y, x = (lat1 - la) * per, (lo - lon0) * per; j, i = np.nonzero((y > 0) & (y < a.shape[0]))[0], np.nonzero((x > 0) & (x < a.shape[1]))[0]
+            if not len(j) or not len(i): continue
+            y, x = y[j], x[i]; k = np.clip(np.minimum(np.minimum(y, a.shape[0] - y)[:, None], np.minimum(x, a.shape[1] - x)[None]) / 12, 0, 1) * (1 - have[j[0]:j[-1] + 1, i[0]:i[-1] + 1])
+            s[j[0]:j[-1] + 1, i[0]:i[-1] + 1] += k * ndimage.map_coordinates(a.astype(np.float32), np.meshgrid(y - .5, x - .5, indexing='ij'), order=1, mode='nearest'); have[j[0]:j[-1] + 1, i[0]:i[-1] + 1] += k
+        return s > 127.5 * have
+    lat0, lat1, lon0, lon1, per = SURF['coast']; la, lo = grid(lat0, lat1, lon0, lon1, per); d = 111000 / per, 111000 / per * np.cos(np.radians(36.3)); w = wet(la, lo)
+    w[:, -20:] = 1; w[(la > 36.88)[:, None] & (lo < -76.0)[None]] = 0              # Chesapeake Bay has no swell
+    n, _ = ndimage.label(ndimage.distance_transform_edt(w, d) > 1500); wide = n == n[len(la) // 2, -1]
+    sea = w & (ndimage.distance_transform_edt(~wide, d) < 1800); far = lat1, lon0, per, sea      # not up the inlets, nor the sounds behind them
+    for name, (a0, a1, o0, o1, p) in SURF.items():
+        k = 4 if name == 'coast' else 5; la, lo = grid(a0, a1, o0, o1, p * k); y, x = ((far[0] - la) * far[2]).astype(int), ((lo - far[1]) * far[2]).astype(int); step = 111000 / p / k, 111000 / p / k * np.cos(np.radians((a0 + a1) / 2))
+        w = wet(la, lo); s = w & ndimage.binary_dilation(far[3], iterations=2)[np.ix_(y, x)]; m, _ = ndimage.label(s); s = m == m[len(la) // 2, -1]
+        d = np.where(s, ndimage.distance_transform_edt(w, step).clip(0, 1500), -ndimage.distance_transform_edt(~s, step).clip(0, 40)); d[w & ~s] = -40
+        h, v = len(la) // k, len(lo) // k; write_layer(name, 's', a1, o0, p, d[:h * k, :v * k].reshape(h, k, v, k).mean((1, 3)), .1)
+    for name, field in (('duck', 'duck'), ('kill_devil', 'kill_devil'), ('outer_banks', 'coast')):  # a map this coarse has the dune start in the water: no steeper than a beach is, 1 in 9
+        g, lat1, lon0, per, scale = read_layer(name, 'h'); f, a1, o0, q, _ = read_layer(field, 's'); la, lo = lat1 - (np.arange(g.shape[0]) + .5) / per, lon0 + (np.arange(g.shape[1]) + .5) / per
+        d = ndimage.map_coordinates(f, np.meshgrid((a1 - la) * q - .5, (lo - o0) * q - .5, indexing='ij'), order=1, mode='nearest'); m = (d > -39) & (d < 0) & (g > -d / 9 + .05)
+        g[m] = -d[m] / 9 + .05; print('  %s: %d places by the sea brought down' % (name, m.sum())); write_layer(name, 'h', lat1, lon0, per, g, scale)
 
 def river_under(pts):
     """The satellite took bridges for land. Where there is water on both sides of one, there is water under it. pts: lon lat along every bridge."""
@@ -582,8 +612,9 @@ if __name__ == '__main__':
         world()
         for n, v in LAYERS.items(): layer(n, *v)
         for n, v in MOUNTAINS.items(): mountain(n, *v)
-        lines(); buildings()
+        surf(); lines(); buildings()
     elif a[0] == 'world': world()
+    elif a[0] == 'surf': surf()
     elif a[0] == 'roads': lines()
     elif a[0] == 'buildings': buildings()
     elif a[0] == 'mountains':

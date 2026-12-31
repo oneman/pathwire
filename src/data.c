@@ -33,7 +33,7 @@ static void mips(Layer *l)
   for (m = 1; m < 16 && (l->mw[m - 1] > 8 && l->mh[m - 1] > 8); m++) {
     int pw = l->mw[m - 1], w = l->mw[m] = pw / 2, h = l->mh[m] = l->mh[m - 1] / 2;
     size_t n = (size_t)w * h;
-    if (l->kind == 'h') {
+    if (l->kind == 'h' || l->kind == 's') {
       short *s = l->mip[m - 1], *d = l->mip[m] = malloc(n * 2);
       for (y = 0; y < h; y++) for (x = 0; x < w; x++) { short *p = s + (size_t)2 * y * pw + 2 * x; d[(size_t)y * w + x] = (p[0] + p[1] + p[pw] + p[pw + 1] + 2) >> 2; }
     } else {
@@ -55,11 +55,11 @@ static int load_layer(const char *path, const char *name)
   size_t n, i, c; unsigned char *r = unpack(path, &hd, sizeof hd, &n); Layer *l = &layers[nlayers];
   if (!r || memcmp(hd.m, "PWL1", 4) || nlayers == MAXLAYER || hd.w < 2 || hd.h < 2 || !(hd.per > 0)) { free(r); fprintf(stderr, "pathwire: cannot read %s\n", path); return 0; }
   c = (size_t)hd.w * hd.h;
-  if (n != c * (hd.kind == 'h' ? 2 : 1)) { free(r); fprintf(stderr, "pathwire: %s is cut short\n", path); return 0; }
+  if (n != c * (hd.kind == 'h' || hd.kind == 's' ? 2 : 1)) { free(r); fprintf(stderr, "pathwire: %s is cut short\n", path); return 0; }
   memset(l, 0, sizeof *l);
   snprintf(l->name, sizeof l->name, "%s", name); l->name[strcspn(l->name, ".")] = 0;
   l->kind = hd.kind; l->w = l->mw[0] = hd.w; l->h = l->mh[0] = hd.h; l->lat1 = hd.lat1; l->lon0 = hd.lon0; l->per = hd.per; l->scale = hd.scale;
-  if (hd.kind == 'h') {                                     /* deltas from the left, then from above */
+  if (hd.kind == 'h' || hd.kind == 's') {                                     /* deltas from the left, then from above */
     short *d = malloc(c * 2);
     for (i = 0; i < c; i++) { unsigned v = r[i] | r[c + i] << 8; if (i % hd.w) v += (unsigned short)d[i - 1]; d[i] = (short)v; }
     for (i = hd.w; i < c; i++) d[i] = (short)((unsigned short)d[i] + (unsigned short)d[i - hd.w]);
@@ -103,7 +103,7 @@ static inline double lerp4(double a, double b, double c, double d, double tx, do
 
 /* which grids reach into each square degree, finest first, so that a place looks at no others */
 static struct { int at, n; } over[3][180][360]; static short *overs;
-static inline int kind_no(int kind) { return kind == 'h' ? 0 : kind == 'w' ? 1 : 2; }
+static inline int kind_no(int kind) { return kind == 'h' ? 0 : kind == 'w' ? 1 : kind == 'c' ? 2 : 3; }
 static inline int row_of(double la) { int y = (int)floor(la) + 90; return y < 0 ? 0 : y > 179 ? 179 : y; }
 static inline int col_of(double lo) { int x = (int)floor(lo) + 180; if (x >= 0 && x < 360) return x; x %= 360; return x < 0 ? x + 360 : x; }
 

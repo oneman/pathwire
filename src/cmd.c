@@ -34,6 +34,7 @@ Var vars[] = {
   { "trees", 1, 0, 1, "trees where the map says woods" },
   { "hidraw", 1, 0, 1, "read the keyboard, mouse and gamepad straight from the kernel, where that is allowed (see devices)" }, { "mouse", 1, .05, 20, "how far a drag turns you" },
   { "sound", 1, 0, 1, "how loud, 0 is off" }, { "wind", 3, 0, 40, "metres a second, for what it sounds like" },
+  { "sea", 1, 0, 10, "how fast the waves go, 0 stands still" }, { "swell", .9, 0, 4, "how high the waves come in to a beach on the open sea, metres" },
 };
 
 /* ------------------------------------------------------------------ words */

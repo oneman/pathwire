@@ -17,6 +17,7 @@ double rt_less_cost(int from, int to) { (void)from; (void)to; return 1; }
 int rt_still(int w, int h, int show) { (void)w; (void)h; (void)show; return 0; }
 void rt_again(int w, int h) { (void)w; (void)h; }
 void rt_read(uint32_t *o, int s) { (void)o; (void)s; }
+int rt_sea(void) { return 0; }
 int rt_holes(void) { return 0; }
 int rt_pick(double x, double y, int w, int h, Pick *p) { (void)x; (void)y; (void)w; (void)h; (void)p; return 0; }
 void rt_ground_changed(void) { }
@@ -162,7 +163,7 @@ static uint64_t tree_new(Job *j, const VkAccelerationStructureBuildSizesInfoKHR 
 
 /* ------------------------------------------------------------------ the layouts world.comp reads: keep them the same */
 typedef struct { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; } GLayer;
-typedef struct { double lat0, lon0, dla, dlo; float up[4][3], mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; } GPatch;
+typedef struct { double lat0, lon0, dla, dlo; float up[4][3], mx, my, wet, skirt; int hl[4], cl[4], wl[4], sl[4]; uint64_t seg, cell, verts; int nseg, roof; } GPatch;
 typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3], bz[3], color[3], ink[3]; int main_, cols, rows, text; float w, narrow; } GPart;
 typedef struct { uint64_t verts, tris; float sc[3], color[3]; int part0, hascolor; float alt, seed; } GEnt;
 typedef struct { uint64_t verts, tris; } GCell;
@@ -171,9 +172,9 @@ typedef struct { float at[3], e[3], n[3], u[3], a[2], b[2], s0, left, right, alt
 typedef struct {
   uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees, slabs, spans; double grid_lat, grid_lon, grid_ky, grid_kx;
   float r[3], u[3], f[3], pr[3], pu[3], pf[3], deye[3], k[4], pk[4], jit[2]; int size[2], psize[2], out[2];
-  float sun[3], sunu[3], sunv[3], up[3], eyen[3], eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, spare; uint32_t frame, n; int mesh; float town[4];
+  float sun[3], sunu[3], sunv[3], up[3], eyen[3], eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, sea; uint32_t frame, n; int mesh; float town[4], swell, pad_;
 } GFrame;
-_Static_assert(sizeof(GPatch) == 176 && sizeof(GPart) == 132 && sizeof(GEnt) == 56 && sizeof(GBlock) == 68 && sizeof(GSlab) == 112, "as in world.comp");
+_Static_assert(sizeof(GPatch) == 192 && sizeof(GPart) == 132 && sizeof(GEnt) == 56 && sizeof(GBlock) == 68 && sizeof(GSlab) == 112, "as in world.comp");
 static void f3(float *o, V3 v) { o[0] = v.x; o[1] = v.y; o[2] = v.z; }
 static void lin3(float *o, uint32_t c) { int i; for (i = 0; i < 3; i++) o[i] = pow((c >> (16 - 8 * i) & 255) / 255., 2.2); }
 static float hash2(int64_t x, int64_t y) { uint64_t h = (uint64_t)x * 0x9E3779B97F4A7C15ull ^ (uint64_t)y * 0xC2B2AE3D27D4EB4Full; h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32; return (h & 0xffffff) * (1.f / 16777216); }
@@ -183,11 +184,11 @@ static Mem m_layers, m_grid, m_font, m_blue, m_patches, m_index, m_parts, m_ents
 static int send_layers(void)
 {
   GLayer *g = calloc(nlayers ? nlayers : 1, sizeof *g); VkDeviceSize n = 0; int i, m, ok;
-  for (i = 0; i < nlayers; i++) for (m = 0; m < layers[i].nmip; m++) n += ((size_t)layers[i].mw[m] * layers[i].mh[m] * (layers[i].kind == 'h' ? 2 : 1) + 15) & ~15;
+  for (i = 0; i < nlayers; i++) for (m = 0; m < layers[i].nmip; m++) n += ((size_t)layers[i].mw[m] * layers[i].mh[m] * (layers[i].kind == 'h' || layers[i].kind == 's' ? 2 : 1) + 15) & ~15;
   if (!mem_new(&m_grid, n + 16)) { free(g); return 0; }
   for (n = 0, i = 0; i < nlayers; i++) {
     const Layer *l = &layers[i]; g[i].lat1 = l->lat1; g[i].lon0 = l->lon0; g[i].per = l->per; g[i].scale = l->scale; g[i].w = l->w; g[i].h = l->h; g[i].nmip = l->nmip; g[i].wrap = l->per * 360 <= l->w + .5;
-    for (m = 0; m < l->nmip; m++) { size_t k = (size_t)l->mw[m] * l->mh[m] * (l->kind == 'h' ? 2 : 1); g[i].mw[m] = l->mw[m]; g[i].mh[m] = l->mh[m]; g[i].mip[m] = MEM_AT(m_grid) + n; send(MEM_BUF(m_grid), m_grid.off + n, l->mip[m], k & ~(size_t)3);
+    for (m = 0; m < l->nmip; m++) { size_t k = (size_t)l->mw[m] * l->mh[m] * (l->kind == 'h' || l->kind == 's' ? 2 : 1); g[i].mw[m] = l->mw[m]; g[i].mh[m] = l->mh[m]; g[i].mip[m] = MEM_AT(m_grid) + n; send(MEM_BUF(m_grid), m_grid.off + n, l->mip[m], k & ~(size_t)3);
       if (k & 3) { char t[4] = { 0 }; memcpy(t, (char *)l->mip[m] + (k & ~(size_t)3), k & 3); send(MEM_BUF(m_grid), m_grid.off + n + (k & ~(size_t)3), t, 4); } n += (k + 15) & ~15; }
   }
   ok = put(&m_layers, g, nlayers * sizeof *g); free(g); return ok;
@@ -289,7 +290,7 @@ static void patch_build(Patch *p)
   for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) { double w = water_at(p->lat0 + p->dla * j / M, p->lon0 + p->dlo * i / M, p->my / 240); wn = fmin(wn, w); wm = fmax(wm, w); }
   g->lat0 = p->lat0; g->lon0 = p->lon0; g->dla = p->dla; g->dlo = p->dlo; g->mx = p->mx; g->my = p->my; g->skirt = p->skirt; g->wet = wm <= .01 ? 0 : wn >= .995 ? 1 : 2;
   for (i = 0; i < 4; i++) f3(g->up[i], enu_at(p->lat0 + p->dla * (i >> 1), p->lon0 + p->dlo * (i & 1)).u);
-  { double a = p->dla * .02, b = p->dlo * .02; pick_layers('h', p->lat0 - a, p->lon0 - b, p->lat0 + p->dla + a, p->lon0 + p->dlo + b, g->hl); pick_layers('c', p->lat0, p->lon0, p->lat0 + p->dla, p->lon0 + p->dlo, g->cl); pick_layers('w', p->lat0, p->lon0, p->lat0 + p->dla, p->lon0 + p->dlo, g->wl); }
+  { double a = p->dla * .02, b = p->dlo * .02; pick_layers('h', p->lat0 - a, p->lon0 - b, p->lat0 + p->dla + a, p->lon0 + p->dlo + b, g->hl); pick_layers('c', p->lat0, p->lon0, p->lat0 + p->dla, p->lon0 + p->dlo, g->cl); pick_layers('w', p->lat0, p->lon0, p->lat0 + p->dla, p->lon0 + p->dlo, g->wl); pick_layers('s', p->lat0, p->lon0, p->lat0 + p->dla, p->lon0 + p->dlo, g->sl); }
   p->built = 1;
 }
 static void build_job(int k, int t) { (void)t; patch_build(todo[k]); }
@@ -741,7 +742,7 @@ void rt_stop(void)
 
 /* ------------------------------------------------------------------ a frame */
 static double halton(int i, int b) { double f = 1, r = 0; for (; i > 0; i /= b) r += (f /= b) * (i % b); return r; }
-static int set_now, frames, stills; static uint32_t holes_; static GFrame last_; static Fix last_eye; static double air_was = -1;
+static int set_now, frames, stills; static uint32_t holes_, sea_; static double sea_t = 100, sea_was; static GFrame last_; static Fix last_eye; static double air_was = -1;
 
 static void find_all(void)                                                   /* where everything is from the eye: the top of the tree */
 {
@@ -789,7 +790,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
   fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
-  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; }
+  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; sea_ = ((uint32_t *)fr[fi].holes.p)[1]; }
   view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); at[2] = now(); find_woods(); } else at[2] = now(); at[3] = now(); find_objects(); find_buildings(); find_bridges(); find_all(); at[4] = now();
   memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
@@ -797,7 +798,9 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (!last_eye.x->_mp_d) fix_init(&last_eye);
   if (history) { memcpy(g.pr, last_.r, 36); memcpy(g.pk, last_.k, 16); memcpy(g.psize, last_.size, 8); f3(g.deye, fix_sub(&view.eye, &last_eye)); } else { memcpy(g.pr, g.r, 36); memcpy(g.pk, g.k, 16); memcpy(g.psize, g.size, 8); }
   f3(g.sun, view.sun); q = vnorm(vcross(view.sun, fabs(view.sun.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))); f3(g.sunu, q); f3(g.sunv, vcross(view.sun, q)); f3(g.up, enu_at(view.eyelat, view.eyelon).u); e = vnorm(v3(view.eyed.x, view.eyed.y, view.eyed.z * WGS_A / WGS_B)); f3(g.eyen, e);
-  g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
+  g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.swell = VAR(V_SWELL);
+  { double t1 = now() * 1e-3, k = VAR(V_SEA); const char *q_ = getenv("PW_SEA"); if (show_ && k > 0) { sea_t = fmod(sea_t + clampd(t1 - sea_was, 0, .25) * k, 9 * 1024) ; g.sea = sea_t + 1; } else g.sea = q_ ? -atof(q_) - 1 : -sea_t - 1; sea_was = t1; }
+  g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
   s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }
@@ -805,7 +808,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &fr[fi].set, 0, NULL);
   if (air_was != g.air) { air_was = g.air; step(P_LUTS, 256, 64, 0, 0); step(P_LUTS, 48, 32, 1, 0); step(P_LUTS, 128, 1, 3, 0); }
   if (!n) step(P_LUTS, 192, 128, 2, 0);
-  step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
+  step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); if (g.sea > 0 && g.n >= 96) step(P_MIX, rw, rh, 0, 0); else { step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); }      /* DONE in world.comp */ step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
   vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; s = now(); if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
   snprintf(rt_note, sizeof rt_note, "card before %.1f, tidying %.1f, ground %.1f, woods %.1f, things %.1f, orders %.1f, handing over %.1f; %d waits, %d more memory", at[0] - t, at[1] - at[0], at[2] - at[1], at[3] - at[2], at[4] - at[3], s - at[4], now() - s, waits, grew);
 }
@@ -829,6 +832,7 @@ void rt_read(uint32_t *out, int stride)                                      /* 
   begin(); wall_(); vkCmdCopyImageToBuffer(cb, img[I_SCREEN].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1, &c); wall_(); all_quiet();
   for (s = (uint8_t *)back.p, y = 0; y < ih; y++) for (x = 0; x < iw; x++, s += 4) out[(size_t)y * stride + x] = s[0] << 16 | s[1] << 8 | s[2];
 }
+int rt_sea(void) { return VAR(V_SEA) > 0 && VAR(V_SWELL) > 0 && sea_ > 12; }     /* there are waves to be seen, so nothing ever stands still */
 int rt_holes(void) { all_quiet(); return *(uint32_t *)fr[fi].holes.p; }
 
 /* ------------------------------------------------------------------ what is under a pixel: a ray of our own, no waiting for the card */
