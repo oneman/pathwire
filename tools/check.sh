@@ -23,6 +23,7 @@ want "but not with a corner missing"       'def z "q"; loft 0 1m  0 0 1 0 1 1 0 
 want "the carrier, nets and platforms and all" 'info ford' '1113 ft long, 286 ft wide, 250 ft high'
 want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
 want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
+want "a Powhatan house, mats and all"      'info paspahegh_house_3' '22 ft 10.1 in long, 13 ft 9.2 in wide'
 want "a file of commands is done"          'clear; exec world/jamestown.cfg; goto jamestown; add discovery d; info d' '66 ft long over her spars'
 want "a place off the earth is refused"    'clear; add ruler x lat=99; info x' 'there is no x'
 want "peaks know their published height"   'info everest' '8849 m'
