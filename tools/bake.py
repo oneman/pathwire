@@ -36,6 +36,7 @@ LAYERS = {
     'shipyard':  (36.965, 37.015, -76.475, -76.410, 10800),  # ~10 m
     'outer_banks': (35.80, 36.60, -76.60, -75.20, 1600),  # ~65 m, Duck and the sounds, up to the state line
     'duck':      (36.130, 36.240, -75.790, -75.725, 10800),  # ~10 m, the town of Duck
+    'kill_devil': (35.985, 36.050, -75.700, -75.635, 10800),  # ~10 m, Kill Devil Hills, where the Wrights flew
 }
 
 # the far side: heights from the Copernicus DEM, radar from 2010 to 2015. Over 11 of the 8000 m summits its highest
@@ -376,7 +377,7 @@ def cached(key, fn):
 
 STATES = (36.3, 39.6, -83.9, -75.0)
 CORR = LAYERS['corridor'][:4]
-LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40), LAYERS['duck'][:4]]
+LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40), LAYERS['duck'][:4], LAYERS['kill_devil'][:4]]
 WHOLE = {64, 95, 395, 664, 295, 495, 195}                          # interstates whose lanes are looked up, and those of whatever joins them
 
 def numbers(r, net): return {int(x['ref']) for x in r['routes'] or [] if x.get('network') == net and (x.get('ref') or '').isdigit()}
@@ -549,7 +550,7 @@ def lines():
 
 # ---------------------------------------------------------------- buildings: data/blocks.pwb
 BLOCKS = [(36.970, 37.010, -76.465, -76.415), (37.255, 37.290, -76.725, -76.680), (37.200, 37.235, -76.795, -76.755),
-          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420), LAYERS['duck'][:4]]
+          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420), LAYERS['duck'][:4], LAYERS['kill_devil'][:4]]
 
 def buildings():
     import shapely.wkb

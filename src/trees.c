@@ -48,6 +48,7 @@ static int tree_at(int64_t i, int64_t j, double kx, Tree *t, const float *seg, i
   if (fabs(t->lat) > 66 || near_block(t->lat, t->lon, 3.5) || (c != C_MANGROVE && water_at(t->lat, t->lon, 1) > .45)) return 0;
   x = (t->lon - clon) * m_per_lon(clat); y = (t->lat - clat) * m_per_lat(clat);
   for (k = 0; k < n; k++) { const float *s = seg + 12 * k; double w = fmax(s[6], s[7]) + (s[8] == 6 ? -4 : s[8] == 7 || s[8] == 8 ? -100 : 3.2); if (w > 0 && seg_d2(x, y, s[0], s[1], s[2], s[3]) < w * w) return 0; }
+  if (c != C_TREE && c != C_MANGROVE && surveyed(t->lat, t->lon)) return 0;     /* no trees made up on open ground where the map is that good */
   big = c == C_TREE || c == C_MANGROVE ? 1 : .72f; t->kind = (c == C_TREE ? h2(i >> 3, j >> 3, 5) * .6f + h2(i, j, 5) * .4f : h2(i, j, 5) * .9f) > .55f ? 3 + (int)(h2(i, j, 6) * 2.999f) : (int)(h2(i, j, 6) * 2.999f);      /* pines keep together */
   t->h = big * (t->kind > 2 ? 15 + 9 * h2(i, j, 7) : 11 + 9 * h2(i, j, 7)); t->r = t->h * (t->kind > 2 ? .17f : .30f); t->turn = 2 * PI * h2(i, j, 8); return 1;
 }

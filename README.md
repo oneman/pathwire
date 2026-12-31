@@ -8,6 +8,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 | | |
 |---|---|
+| ![The 1903 Wright Flyer on its rail at Kill Devil Hills](doc/wright_flyer.jpg) | ![The monument, and the field of the first flights](doc/kill_devil_hill.jpg) |
 | ![The Army's research pier at Duck](doc/duck.jpg) | ![From its deck, out to sea](doc/duck_deck.jpg) |
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
 | ![Enterprise in Dry Dock 12, under Big Blue](doc/drydock.jpg) | ![Dry docks 10 and 11](doc/docks.jpg) |
@@ -117,7 +118,7 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
       box 0 0 0  2ft 2ft 2in concrete
     }
 
-[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
+[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
 
 ## What you place stays
 
@@ -135,15 +136,18 @@ Things you put down with the cursor rest on what is under it: a table, a roof, a
 
 ## How rough
 
-* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 2 m in the yard itself. On the Outer Banks they are 65 m apart, 10 m in Duck and 2 m round the pier there. The rest of the world is crude, about 9 km.
+* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 2 m in the yard itself. On the Outer Banks they are 65 m apart, 10 m in Duck and Kill Devil Hills, and 2 m round the pier and on the Wright brothers' field. The rest of the world is crude, about 9 km.
 * On the far side, samples are about 1 km apart from the Hindu Kush to Sichuan, 250 m along the Himalaya, Karakoram, Pamir and Tian Shan and in New Zealand's Southern Alps, Papua, Borneo, Japan and Kamchatka, and 65 m round 25 famous summits: `goto everest 25km 0 70`, `goto k2 14km 20 72`, `goto aoraki`.
 * Those heights are radar, which runs low on sharp summits: usually 40 to 250 m under the published height (Everest is 8729 m here, not 8849). Namcha Barwa is the worst, with the ground at its summit about 1500 m too low. `info everest` has the published height.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
+* The map says which squares are wooded, not where each tree stands: those are made up, and so are the lone trees in open country. Where the ground is mapped to 2 m, at Duck's pier and the Wright brothers' field, open ground has none.
 * I-64, I-95, I-395 and I-664 have the lanes the map says, 12 ft each, and standard shoulders. Other roads are one width for their kind.
 * The bridges within 400 m of that route are where the map has them, but the map does not say how high they are. The Wilson Bridge has its published 70 ft over the channel; for the rest it is worked out: 16 ft 6 in over what they cross, straight from end to end, and ramps no steeper than their kind of road where there is room. Railings, piers and banks are made up. Away from the route roads lie on the ground. `on=bridge` puts a thing on one.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess. In the shipyard 1,441 of them have the height a laser scan measured in 2013.
 * The shipyard's docks, piers, seawalls and quay cranes are where that scan has them. Newer things are from the published sizes and satellite pictures: the 315 ton crane, Enterprise at the river end of Dry Dock 12, the first pieces of the next carrier, and Dry Dock 3 filled in. Colours, and how the cranes are braced, are by eye.
 * The pier at Duck, its lab, sheds, tower, masts and the two CRABs in the yard are where laser scans of 2014 and 2019 to 2020 have them, to about 10 cm along the pier and half a metre elsewhere. 944 houses near it have measured heights. The beach is as it was then, and storms and new sand move it. Colours, doors and windows, railings and bracing are by eye.
+* The 1903 Wright Flyer is measured from the Smithsonian's 3D scan of it, to about a centimetre. Its wings are drawn untwisted and its rudder straight. How thick the wires are is by eye.
+* The monument, markers, sheds and visitor center on the Wright brothers' field are where a laser scan of 2019 to 2020 has them. The four markers come out at 120.3, 174.9, 200.4 and 851.9 ft from the boulder, and the flights were 120, 175, 200 and 852 ft. 1,922 buildings in the town round it have measured heights. The monument's carving, the boulder's faces, doors, windows and colours are by eye. The Flyer itself is in Washington.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 * The Ford class carrier's deck, elevators, catapults, wires and island are where an overhead photo of CVN 78 has them, to about half a metre. How high things on her sides and island stand is by eye.
 

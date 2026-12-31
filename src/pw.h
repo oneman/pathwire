@@ -106,6 +106,7 @@ int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
 double water_at(double lat, double lon, double res);   /* 0..1 */
 int    cover_at(double lat, double lon, double res);
+int    surveyed(double lat, double lon);
 float  noise2(double x, double y);                     /* 0..1, smooth, one bump a unit; in render.c */
 void   blocks_settle(void);                            /* put each building on the ground */
 void   block_triangulate(Block *b);

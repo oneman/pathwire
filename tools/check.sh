@@ -25,6 +25,8 @@ want "Dry Dock 12, walls and all"          'info dry_dock_12' '2245 ft long, 325
 want "Big Blue, to the top of its trolley" 'info big_blue' '255 ft high'
 want "the pier at Duck, piles and all"      'info duck_pier' '1871 ft long, 22 ft 3.7 in wide'
 want "and its tower behind the dune"       'dist duck_pier duck_tower' '292'
+want "the Wright Flyer, wing tip to wing tip" 'info wright_flyer' '40 ft 4 in long, 21 ft 0.4 in wide'
+want "and how far the fourth flight went"  'dist first_flight_boulder flight_4' '852 ft'
 want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
 want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
 want "a Powhatan house, mats and all"      'info paspahegh_house_3' '22 ft 10.1 in long, 13 ft 9.2 in wide'
