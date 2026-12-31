@@ -23,7 +23,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer U32
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer F32 { float v[]; };
 struct Layer { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; };
 struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; };
-struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w; int pad; };
+struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w, narrow; };
 struct Ent { uint64_t verts, tris; vec3 sc, color; int part0, hascolor; float alt, seed; };
 struct Cell { uint64_t verts, tris; };
 struct Block { vec3 at, e, n, u; float h, r, base, s, s2; };
@@ -267,13 +267,16 @@ vec3 waves(vec3 up, int64_t X, int64_t Y, float fp, out float rough) {
 
 vec3 vert(uint64_t p, int i) { F32 f = F32(p); return vec3(f.v[3 * i], f.v[3 * i + 1], f.v[3 * i + 2]); }
 
+vec2 shoved(uint64_t p, ivec2 c) { int M = F.mesh; return .5 * unpackSnorm2x16(U32(p).v[3 * ((M + 1) * (M + 1) + 4 * M) + c.y * (M + 1) + c.x]); }
+
 void ground(inout Surf s, Hit h, vec3 d, bool plain) {
-  Patches PP = Patches(F.patches); Patch p = PP.v[h.id]; int M = F.mesh, q = h.prim; vec2 uv; const vec3 b = vec3(1. - h.b.x - h.b.y, h.b);
+  Patches PP = Patches(F.patches); Patch p = PP.v[h.id]; int M = F.mesh, q = h.prim; vec2 uv; ivec2 cell = ivec2(-1); const vec3 b = vec3(1. - h.b.x - h.b.y, h.b);
   if (q < 2 * M * M) {
-    ivec2 c = ivec2((q >> 1) % M, (q >> 1) / M); vec2 a0, a1, a2; bool second = (q & 1) != 0;
+    ivec2 c = ivec2((q >> 1) % M, (q >> 1) / M); vec2 a0, a1, a2; bool second = (q & 1) != 0; cell = c;
     if (((c.x ^ c.y) & 1) != 0) { if (!second) { a0 = vec2(0, 0); a1 = vec2(1, 0); a2 = vec2(0, 1); } else { a0 = vec2(1, 0); a1 = vec2(1, 1); a2 = vec2(0, 1); } }
     else { if (!second) { a0 = vec2(0, 0); a1 = vec2(1, 0); a2 = vec2(1, 1); } else { a0 = vec2(0, 0); a1 = vec2(1, 1); a2 = vec2(0, 1); } }
     uv = (vec2(c) + a0 * b.x + a1 * b.y + a2 * b.z) / float(M);
+    if (p.roof == 2) uv += (shoved(p.verts, c + ivec2(a0)) * b.x + shoved(p.verts, c + ivec2(a1)) * b.y + shoved(p.verts, c + ivec2(a2)) * b.z) / float(M);      // see shove() in rt.c
   } else {                                                          // the rim that hangs down to hide the joins: as the edge above it
     q -= 2 * M * M; int e = q >> 1; float x = (float(e % M) + ((q & 1) == 0 ? b.z : b.x + b.z * 0. + 0.)) / float(M); if ((q & 1) != 0) x = (float(e % M) + b.x + b.z) / float(M); e /= M;
     uv = e == 0 ? vec2(x, 0) : e == 1 ? vec2(1, x) : e == 2 ? vec2(1. - x, 1) : vec2(0, 1. - x);
@@ -297,7 +300,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   cls = cover_at(p.cl, la, lo, fp); if (cls == 8) cls = 6; if (cls == 0 && abs(float(la)) > 62.) cls = 7;
   s.alb = lin(COVER[clamp(cls, 0, 11)]);
   if (p.roof != 0 && fp < 40.) {                                    // the side of a wood is wood, whatever the map says of the ground it stands on
-    ivec2 c = ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
+    ivec2 c = cell.x >= 0 ? cell : ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
     {                                                               // so is all that stands clear of the ground
       float z = dot(s.p, F.eyen), off_ = F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true);
       bool high = dot(s.p, s.p) < 2.5e9 && off_ > 2.5 + p.my / float(M) * .03; if (high) over_ = clamp((9. - fp) / 4., 0., 1.);      // trees hide the road under them, until you are too high to tell
@@ -399,7 +402,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   if (p.kind == 5) {
     bool z = p.axis == 122; float hh = z ? p.s.y : p.s.z, w = p.w;
     if (p.mat == 10 && min(w / 2. - abs(q.x), hh / 2. - abs(z ? q.y : q.z - hh / 2.)) < hh * .036) { if (!(z && f == 5)) s.alb = c * .7; }      // no frame round a sheet of paper
-    else if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, f == 3 ? w / 2. - q.x : q.x + w / 2., z ? hh / 2. - q.y : hh - q.z, w, hh, c); else s.alb = c * .7;
+    else if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, (f == 3 ? w / 2. - q.x : q.x + w / 2.) / p.narrow, z ? hh / 2. - q.y : hh - q.z, w / p.narrow, hh, c); else s.alb = c * .7;
     return;
   }
   if (p.rule == 3 && f == 5) {

@@ -194,9 +194,10 @@ int  ground_lines(double lat0, double lon0, double dla, double dlo, float **seg,
 extern double grid_lat, grid_lon;
 
 /* ---- rt.c: the same picture by ray tracing, on a graphics card that can. render(), render_fast() and pick() use it when rt_on ---- */
-extern int rt_on; extern char rt_name[256]; extern double rt_ms, rt_cpu_ms, rt_scale;   /* what the last frame took on the card, and here; how much of the window's width was worked out */
+extern int rt_on; extern char rt_name[256], rt_note[200]; extern double rt_ms, rt_cpu_ms, rt_scale;   /* what the last frame took on the card, and here; how much of the window's width was worked out */
 int  rt_start(void *xcb, uint32_t win, int must);        /* win 0: no window. must: say why not, and use the processor's Vulkan if that is all there is */
 int  rt_frame(int w, int h, int less, double ms, int show);    /* one while moving; returns how much ground is still to come */
+int  rt_ready(int wait);                                /* after rt_start: 1 once it can draw, 0 not yet, -1 it cannot after all */
 int  rt_lost(void);                                     /* the graphics card is gone */
 double rt_less_cost(int from, int to);                  /* how much longer a frame takes at one sharpness than at another */
 int  rt_still(int w, int h, int show);                   /* another of the same view, for the average; returns how many so far */
@@ -260,6 +261,7 @@ int  cmd_file(const char *path);
 void cmd_text(const char *text);        /* many lines, as if from a file */
 double eye_up(const char *s, double lat, double lon);
 void cmd_hush(int on);                  /* until it is off again, commands change the world without a word, or an undo; then it is worked out once */
+const char *cmd_find(const char *path, char *p, size_t n);      /* its whole path, NULL if there is none */
 void cmd_key(const char *key, int down);
 int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */
 void cmd_frame(double dt);
