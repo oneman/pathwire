@@ -130,7 +130,7 @@ static void draw_links(Fb *f, int k)
     m = geo_dist(la, lo, la2, lo2, NULL);
     for (j = 0; j <= n; j++) {
       double u = (double)j / n; int ok; p = m > 3000 ? on_ground(la + (la2 - la) * u, lo + (lo2 - lo) * u, m * .0004) : vadd(vmul(a, 1 - u), vmul(b, u));
-      ok = spot(f, p, &x, &y); if (ok && m > 3000 && behind_earth(p)) ok = 0;
+      ok = spot(f, p, &x, &y); if (ok && m > 3000 && (behind_earth(p) || view.eyealt - view.ground < vlen(p) * .003)) ok = 0;      /* seen so flat along the ground, trees and hills are in the way */
       if (ok && was) line2(f, px, py, x, y, c, 220, k > 1 ? 2 : 1);
       if (ok && j == n / 2) { mid = 1; bx = x; by = y; } if (ok && (j == 0 || j == n)) rect(f, x - 2 * k, y - 2 * k, 4 * k, 4 * k, c, 256);
       was = ok; px = x; py = y;
@@ -148,6 +148,7 @@ static void draw_labels(Fb *f, int k)
   qsort(o, n, sizeof *o, by_show);
   for (j = -1; j < n; j++) {
     const Ent *e; double x, y, d, far; V3 p; int pl, w, h; i = j < 0 ? sel : o[j]; if (i < 0 || (j >= 0 && i == sel) || !ents[i].label || ents[i].link) continue;
+    if (i == guide_leading()) continue;
     e = &ents[i]; pl = !defs[e->def].npart; p = vadd(e->rel, e->mid); if (!pl) p = vmad(p, e->bz, (defs[e->def].hi[2] - defs[e->def].lo[2]) * e->sc[2] * .5);
     d = vlen(p); far = e->show > 0 ? e->show : e->r * 120; if (d > far || (pl && d < far * .004)) continue;
     if (pl) p = vmad(p, view.enu.u, d * .003);
@@ -162,6 +163,15 @@ static void draw_labels(Fb *f, int k)
     }
   }
   free(o);
+}
+
+/* over what leads you: who it is, where to and how far. It is written even with the names of things turned off */
+static void draw_guide(Fb *f, int below, int s)                              /* below: what is written along the top */
+{
+  int i = guide_leading(), w, w1, w2; char t[160]; const Ent *e; V3 p; double x, y; if (i < 0 || !guide_say(t, sizeof t)) return;
+  e = &ents[i]; p = vmad(vadd(e->rel, e->mid), e->bz, (defs[e->def].hi[2] - defs[e->def].lo[2]) * e->sc[2] * .5); if (!spot(f, p, &x, &y)) return;
+  w1 = txw(e->name, s); w2 = txw(t, s); w = w1 > w2 ? w1 : w2; x = clampd(x, w / 2 + 8, fmax(f->w - w / 2 - 8, w / 2 + 8)); y = fmax(y - 32 * s, below + 8 * s); room(x - w / 2 - 4, y - 3, w + 8, 27 * s + 4);
+  rect(f, x - w / 2 - 4 * s, y - 3 * s, w + 8 * s, 30 * s, 0x2a0c0a, 190); rect(f, x - w / 2 - 4 * s, y + 27 * s, w + 8 * s, s, 0xff3a28, 256); txt(f, x - w1 / 2, y, e->name, s, 0xff8a78, 0); txt(f, x - w2 / 2, y + 13 * s, t, s, 0xfff0e8, 0);
 }
 
 /* road names. Each stays where it was put for as long as that place is in the picture; now and then roads without one get one */
@@ -217,7 +227,7 @@ static void where_text(char *o, size_t n)
 {
   int i, thing = -1, place = -1; double td = 800, pd = 1e30, dd = 0, b = 0, h = fmax(view.eyealt - view.ground, 0); char t[96] = "", p[128] = "";
   for (i = 0; i < nents; i++) {
-    const Ent *e = &ents[i]; double d, r; if (!e->label || e->link || e->hide) continue; d = vlen(e->rel);
+    const Ent *e = &ents[i]; double d, r; if (!e->label || e->link || e->hide || i == guide_leading()) continue; d = vlen(e->rel);      /* what leads you is always beside you */
     if (defs[e->def].npart) { if (!e->hide && d - e->r < td) { td = d - e->r; thing = i; } }
     else { r = fmax(d, h * .5) / sqrt(clampd(e->show, 1e4, 3e6)); if (r < pd) { pd = r; place = i; } }
   }
@@ -245,6 +255,7 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
     for (i = 0, wide = 0; i < 3; i++) { n = strlen(top[i]); if (n > (w - 20) / (8 * k)) top[i][(w - 20) / (8 * k)] = 0; wide = fmax(wide, txw(top[i], k)); }
     if ((rec = runs_say(run, sizeof run)) && !shooting) wide = fmax(wide, txw(top[2], k) + 24 * k + txw(run, k)); }
   down = w < wide + 40 + 30 * 8 * s1 ? 3 * L : 0; H = 3 * B + 4 * k; room(0, 0, wide + 20, H + 3 * L + 12 + down); room(w - 30 * 8 * s1, 0, 30 * 8 * s1, 3 * L + 12); room(0, h - 4 * L, w * .5, 4 * L);
+  draw_guide(&f, H, s1);
   draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
   if (sel >= 0) draw_sel(&f);
 

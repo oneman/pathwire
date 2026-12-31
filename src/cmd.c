@@ -555,6 +555,16 @@ CMD(play) { int n = runs_find(argc > 1 ? argv[1] : NULL, 0); double v = 1; if (n
 CMD(stop) { (void)argc; (void)argv; stop(); runs_stop(); }
 CMD(rewind) { int n; NEED(2, "rewind RUN      the world as it was after that run: its number, name or date, or 0 for before any of them. undo brings it back") if ((n = runs_find(argv[1], 1)) < 0) return; if (nents) remember(); stop(); runs_rewind(n); changed(); con_print(n ? "this is the world after run %d" : "this is the world before any run", n); }
 CMD(savepoint) { char b[128] = ""; int i; for (i = 1; i < argc; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", i > 1 ? " " : "", argv[i]); runs_savepoint(b); }
+/* ---- being led somewhere: see guide.c */
+CMD(guide)
+{
+  int i, k = -1; char n[64]; double a, b; const char *t; guide_asked = 1; for (i = 0; i < nents && k < 0; i++) if (ent_get(&ents[i], "leads")) k = i;
+  if (k < 0) { con_print("there is nothing here that leads (set NAME leads PLACE makes one do so)"); return; }
+  if (argc < 2) { t = ent_get(&ents[k], "arrived"); con_print("%s %s %s", ents[k].name, t && *t ? "is not leading. The last place was" : "leads to", ent_get(&ents[k], "leads")); return; }
+  if (strcmp(argv[1], "off") && !place(argv[1], &a, &b, NULL)) { con_print("where is %s?", argv[1]); return; }
+  snprintf(n, sizeof n, "%s", ents[k].name); if (!strcmp(argv[1], "off")) cmdf("set \"%s\" arrived=no", n); else cmdf("set \"%s\" leads=\"%s\" arrived=", n, argv[1]);
+}
+CMD(follow) { guide_ride(argc > 1 ? atoi(argv[1]) : !guide_riding()); }
 CMD(origin) { runs_origin(argc > 1 ? argv[1] : NULL); }
 CMD(wait) { int i, n = clampd((argc > 1 ? atof(argv[1]) : 1) * 60, 1, 216000), was = live; live = 1; if (!view.w) view_set(win_w, win_h); for (i = 0; i < n; i++) cmd_frame(1 / 60.); live = was; }
 CMD(shot);
@@ -621,7 +631,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "exec", c_exec, "FILE   do the commands in it" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
   { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },
-  { "stick", c_stick, "RIGHT FORWARD TURN TILT NEARER   -1 to 1: a gamepad's sticks, until told otherwise" }, { "devices", c_devices, "keyboards, mice and gamepads on hidraw, and how to be let to read them" },
+  { "guide", c_guide, "[NAME | LAT,LON | off]   have what leads lead you there" }, { "follow", c_follow, "[0|1]   let it take you there" }, { "stick", c_stick, "RIGHT FORWARD TURN TILT NEARER   -1 to 1: a gamepad's sticks, until told otherwise" }, { "devices", c_devices, "keyboards, mice and gamepads on hidraw, and how to be let to read them" },
   { "listen", c_listen, "[FILE.wav [SECONDS]]   how loud what is, or a recording of it" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
   { "save", c_save, "[FILE]   the whole world in one file" }, { "load", c_load, "FILE" }, { "keep", c_keep, "write down what was placed; the window does it by itself" }, { "revert", c_revert, "the world as it came, without what was placed" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
@@ -656,7 +666,7 @@ void cmdf(const char *fmt, ...) { char b[1024]; va_list a; va_start(a, fmt); vsn
 /* while a run plays: does this move you, or change the world? Then you are not watching any more */
 static int takes_over(int argc, char **argv)
 {
-  static const char *const W[] = { "add", "del", "copy", "move", "put", "slide", "turn", "array", "link", "mark", "def", "exec", "goto", "eye", "look", "pan", "orbit", "zoom", "walk", "fly", "save", "load", "standard", "keep", "revert", "clear", "undo", "rewind", "savepoint", "tryout" }; size_t i;
+  static const char *const W[] = { "add", "del", "copy", "move", "put", "slide", "turn", "array", "link", "mark", "def", "exec", "goto", "eye", "look", "pan", "orbit", "zoom", "walk", "fly", "guide", "follow", "save", "load", "standard", "keep", "revert", "clear", "undo", "rewind", "savepoint", "tryout" }; size_t i;
   for (i = 0; i < sizeof W / sizeof *W; i++) if (!strcmp(argv[0], W[i])) return 1;
   if (strcmp(argv[0], "set") || argc < 3) return 0;
   for (i = 0; i < NVAR; i++) if (!strcmp(vars[i].name, argv[1])) return 0;
@@ -724,7 +734,7 @@ void cmd_frame(double dt)
     if (!was || !G) cam.ground = g; else if (fabs(d) > h * 2e-4) { cam.ground += d * (1 - exp(-dt / (.12 * G))); dirty = 1; } else cam.ground = g;
     if (cam.walk && cam.ground + cam.up < g + fmin(cam.up, 1.7) * .5) cam.ground = g + fmin(cam.up, 1.7) * .5 - cam.up;
     was = cam.glide = 1; }
-  if (VAR(V_SEA) > 0) sea_time = 1 + fmod(sea_time - 1 + dt * VAR(V_SEA), 9 * 1024); sound_hear(dt);
+  if (VAR(V_SEA) > 0) sea_time = 1 + fmod(sea_time - 1 + dt * VAR(V_SEA), 9 * 1024); guide_frame(dt); sound_hear(dt);
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
   runs_tick(dt);
 }
@@ -747,7 +757,7 @@ void cmd_start(void)
 {
   started = mono();
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
-    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "t chat", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
+    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "t chat", "f fly", "j follow", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select",
     "pad1 fly", "pad2 goto .", "pad3 sun now", "pad4 select next", "pad5 +sink", "pad6 +rise", "pad10 goto shipyard 9km 20 55", "padleft sun -15m", "padright sun +15m", "padup +in", "paddown +out" };
   size_t i; const char *r = getenv("PATHWIRE");

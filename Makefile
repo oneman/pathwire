@@ -7,7 +7,7 @@ CFLAGS ?= -O3 -march=native
 FLAGS = -std=gnu11 -fno-math-errno -Wall -Wextra -Wno-format-truncation -Wno-misleading-indentation $$(pkg-config --cflags xcb xcb-shm)
 LIBS = $$(pkg-config --libs xcb xcb-shm) -lgmp -lz -lm -lpthread
 .DEFAULT_GOAL = pathwire
-OBJ = main.o hid.o sound.o cmd.o con.o render.o rt.o trees.o ent.o house.o touch.o keep.o runs.o data.o geo.o units.o png.o
+OBJ = main.o hid.o sound.o cmd.o con.o render.o rt.o trees.o ent.o house.o guide.o touch.o keep.o runs.o data.o geo.o units.o png.o
 # ray tracing on the graphics card, when Vulkan's headers and glslangValidator are here to build it with
 ifeq ($(shell pkg-config --exists vulkan && command -v glslangValidator >/dev/null && echo yes),yes)
 FLAGS += -DPW_VULKAN -Iobj

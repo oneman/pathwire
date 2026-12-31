@@ -221,7 +221,7 @@ const uint DONE = 96u;                                              // as in rt.
 bool moves(float i) { return i == 2. || i == 3.; }
 bool live(ivec2 p) { return moves(imageLoad(gZ, p).y); }
 bool settled(ivec2 p) { if (!(F.sea > 0. && F.n >= DONE)) return false; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (moves(imageLoad(pZ, clamp(p + ivec2(i, j), ivec2(0), F.size - 1)).y)) return false; return true; }
-struct Surf { vec3 p, n, g, up, alb, own, f0; float rough, fp, lift, alt; int id; float thin; };      // g: which way it faces without its fine bumps   // f0: how much it mirrors head on; lift: how far off it to start the next ray
+struct Surf { vec3 p, n, g, up, alb, own, f0; float rough, fp, lift, alt; int id; float thin, shed; };      // g: which way it faces without its fine bumps   // f0: how much it mirrors head on; lift: how far off it to start the next ray; shed: how many times its own light lights other things
 
 const uint COVER[12] = uint[12](0x8d9a76u, 0x3f5434u, 0x7d8456u, 0x84905au, 0xaea26cu, 0x9a958cu, 0xb9a98au, 0xf2f5f8u, 0x8a8a66u, 0x6a815cu, 0x466742u, 0x9aa386u);
 const float LINE_HW[10] = float[10](6.5, 5.5, 5., 4.2, 3.6, 3.2, 12., 0., 0., 1.5), LINE_PX[10] = float[10](1.1, .95, .75, .6, .5, .45, .55, .6, .45, .4), LINE_FAR[10] = float[10](1500., 300., 70., 40., 14., 9., 900., 6000., 500., 20.);
@@ -434,7 +434,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
 uint byte_(uint64_t p, int i) { return (U32(p).v[i >> 2] >> (8 * (i & 3))) & 255u; }
 bool dot_(uint ch, int row, int colm) { return row >= 0 && row < 12 && colm >= 0 && colm < 8 && (byte_(F.font, int(ch) * 12 + row) & (0x80u >> colm)) != 0u; }
 vec3 text_on(Part p, float u, float v, float w, float h, vec3 bg) {
-  float ch = min(h * .84 / float(p.rows), w * .94 / float(p.cols) * 12. / 8.), cw = ch * 8. / 12., x = (u - (w - float(p.cols) * cw) / 2.) / cw, y = (v - (h - ch * float(p.rows)) / 2.) / ch; int i = p.text, r, n, c;
+  float ch = min(h * .84 / float(p.rows), min(w * .94, max(w - h * .08, w * .6)) / float(p.cols) * 12. / 8.), cw = ch * 8. / 12., x = (u - (w - float(p.cols) * cw) / 2.) / cw, y = (v - (h - ch * float(p.rows)) / 2.) / ch; int i = p.text, r, n, c;
   if (w * .5 - abs(u - w * .5) < h * .035 || h * .5 - abs(v - h * .5) < h * .035) return mix(bg, p.ink, .75);
   if (y < 0. || y >= float(p.rows)) return bg;
   for (r = int(y); r > 0; r--) { while (byte_(F.text, i) != 0u && byte_(F.text, i) != 124u) i++; if (byte_(F.text, i) != 0u) i++; }
@@ -519,6 +519,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   case 11: if (fp < .4) { float u = fract((a + b) / 2.4), v = fract((a - b) / 2.4); if (!(u < .12 || v < .12)) s.alb = c * .42; } else s.alb = c * .55; break;
   case 0: s.f0 = vec3(.04); s.rough = .18; break;
   case 10: break;
+  case 16: s.own = c * (.4 + 1.1 * abs(dot(s.n, d))) / F.expo; s.alb = c * .2; s.shed = 1. + 8. * F.moon; break;      // it shines by itself, as bright to you by day as by night, most where it faces you. What its light falls on finds it by its bounced ray, and is lit more than that at night (shed)
   case 9: s.alb = c * (1. + .2 * grit(A_, B_, max(fp, .0004))); break;
   case 8: s.alb = c * (1. + .07 * grit(A_, B_, max(fp, .002))); if (fp < .03 && f != 5 && (fract(b / .61) < .012 || abs(mod(abs(a) + ((int(floor(b / .61)) & 1) != 0 ? .6 : 0.), 1.2) - .6) < .006)) s.alb *= .8; break;
   default: s.alb = c * (1. + .16 * grit(A_, B_, max(fp, .0006)));
@@ -566,7 +567,7 @@ void tree(inout Surf s, Hit h, vec3 d) {
 }
 
 Surf surface(Hit h, vec3 o, vec3 d, float fp, bool plain) {
-  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.g = vec3(0); s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.;
+  Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.g = vec3(0); s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.; s.shed = 1.;
   if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else if (h.kind == 3) building(s, h, d); else if (h.kind == 5) bridge(s, h, d); else tree(s, h, d);
   if (s.g == vec3(0)) s.g = s.n;
   s.lift += length(s.p) * 1.5e-6; s.alb = clamp(s.alb, vec3(0), vec3(.95));
@@ -588,7 +589,7 @@ vec3 glance(vec3 o, vec3 d, float t0, float cone, out float t) {
   if (h.kind == 0) return dot(d, F.up) > -.02 ? sky_light(d) + night() : sky_all(dot(F.up, F.sun)) * .15 + night();
   Surf s = surface(h, o, d, h.t * cone, true); float nl = dot(s.n, F.sun); vec3 L = (sky_all(dot(s.up, F.sun)) + night()) * (.35 + .3 * dot(s.n, s.up)) ;
   if (nl > 0. && !(F.shadow > 0. && blocked(s.p + s.n * s.lift, F.sun, 0., 1e5))) L += sun_on(s.up) * nl;
-  vec3 c = (s.alb + s.f0 * .5) * L + s.own;
+  vec3 c = (s.alb + s.f0 * .5) * L + s.own * s.shed;
   if (h.kind == 1 && s.id == 2) c += .08 * sky_all(dot(s.up, F.sun));
   float k = 1. - exp(-h.t * 1.2e-5 * F.air); return mix(c, sky_light(normalize(d + F.up * .05)), k);
 }

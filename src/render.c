@@ -110,7 +110,7 @@ void view_set(int w, int h)
     v->f = vnorm(vmul(off, -1)); v->r = vnorm(vcross(v->f, e.u)); v->u = vcross(v->r, v->f);
   }
   v->w = w; v->h = h; v->fy = v->fx = h / 2. / tan(VAR(V_FOV) * RAD / 2); v->cx = w / 2.; v->cy = h / 2.;
-  v->near = clampd(fmin(cam.walk ? 1 : cam.dist, fmax(v->eyealt - v->ground, 1e-4)) * .05, 1e-6, 1e5); v->near = chat_near(v->near);
+  v->near = clampd(fmin(guide_near * 20, fmin(cam.walk ? 1 : cam.dist, fmax(v->eyealt - v->ground, 1e-4))) * .05, 1e-6, 1e5); v->near = chat_near(v->near);
   if (sun_fixed) { double se = sin(sun_el * RAD), ce = cos(sun_el * RAD); v->sun = vadd(vmul(e.u, se), vadd(vmul(e.n, ce * cos(sun_az * RAD)), vmul(e.e, ce * sin(sun_az * RAD)))); }
   else v->sun = sun_dir(world_time);
   v->sunel = asin(clampd(vdot(v->sun, e.u), -1, 1)) / RAD; v->sunaz = atan2(vdot(v->sun, e.e), vdot(v->sun, e.n)) / RAD; if (v->sunaz < 0) v->sunaz += 360;
@@ -819,7 +819,7 @@ static Col sky(V3 dir)
 /* ------------------------------------------------------------------ what colour a thing is, close up */
 static Col text_on(const char *t, int cols, int rows, double u, double v, double w, double h, Col ink, Col bg)   /* u right, v down from the board's corner, m */
 {
-  double ch = fmin(h * .84 / rows, w * .94 / cols * 12 / 8), cw = ch * 8 / 12, x = (u - (w - cols * cw) / 2) / cw, y = (v - (h - ch * rows) / 2) / ch; int c, r, i, k, n; const char *s = t;
+  double ch = fmin(h * .84 / rows, fmin(w * .94, fmax(w - h * .08, w * .6)) / cols * 12 / 8), cw = ch * 8 / 12, x = (u - (w - cols * cw) / 2) / cw, y = (v - (h - ch * rows) / 2) / ch; int c, r, i, k, n; const char *s = t;
   if (w * .5 - fabs(u - w * .5) < h * .035 || h * .5 - fabs(v - h * .5) < h * .035) return cmix(bg, ink, .75f);
   if (y < 0 || y >= rows) return bg;
   for (r = (int)y, i = 0; i < r; i++) { while (*s && *s != '|') s++; if (*s) s++; }
@@ -919,7 +919,7 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
   case M_LEAVES: c = cmul(c, fmaxf(.2f, 1 + .8f * grit(a, b, fmax(fp, .03)))); break;
   case M_WOOD: { double g = kx * p->s[0] > kz * p->s[2] || f > 3 ? 0 : 1, u = g ? b : a, v = g ? a : b; c = cmul(c, 1 + .28f * (vnoise(u * 3, v * 90 + 3 * vnoise(u * 2, v * 9)) - .5f) + .10f * (vnoise(u * 14, v * 420) - .5f)); break; }
   case M_LATTICE: if (fp < .4) { double s = 2.4, u = (a + b) / s, v = (a - b) / s; u -= floor(u); v -= floor(v); if (!(u < .12 || v < .12)) c = cmul(c, .42f); } else c = cmul(c, .55f); break;
-  case M_PAPER: case M_PLAIN: break;
+  case M_PAPER: case M_PLAIN: case M_GLOW: break;
   case M_RUBBER: c = cmul(c, 1 + .2f * grit(a, b, fmax(fp, .0004))); break;
   case M_MARBLE: c = cmul(c, 1 + .07f * grit(a, b, fmax(fp, .002))); if (fp < .03 && f != 5 && (b / .61 - floor(b / .61) < .012 || fabs(fmod(fabs(a) + ((long)floor(b / .61) & 1 ? .6 : 0), 1.2) - .6) < .006)) c = cmul(c, .8f); break;
   default: c = cmul(c, 1 + .16f * grit(a, b, fmax(fp, .0006)));
@@ -1037,7 +1037,7 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
     double px = (sx - view.cx) / view.fx, py = (sy - view.cy) / view.fy, rl = sqrt(1 + px * px + py * py); V3 ray = vmad(vmad(view.f, view.r, px), view.u, -py), dir = vmul(ray, 1 / rl), P, n; Col c, o;
     if (id == 0xffffffffu) c = sky(dir);
     else {
-      const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; double w = t->wa * sx + t->wb * sy + t->wc, z, fp, d, h1; float wet = 0, gloss = 0, glow = 0, lit = 1, nl, nu; V3 up; Col alb;
+      const Tri *t = &bag[id >> 26].t[id & 0x3ffffff]; double w = t->wa * sx + t->wb * sy + t->wc, z, fp, d, h1; float wet = 0, gloss = 0, glow = 0, self = 0, lit = 1, nl, nu; V3 up; Col alb;
       if (t->kind == T_GROUND) {
         const Patch *p = show[t->ref]; double u, v, la, lo; float gx, gy;
         z = 1 / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z);
@@ -1060,7 +1060,7 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
           else { double r = hypot(q.x, q.y); g = v3(q.x / fmax(r, 1e-12), q.y / fmax(r, 1e-12), (p->s[0] - p->t[0]) / p->s[2]); k = (p->s[0] + (p->t[0] - p->s[0]) * q.z / p->s[2]) / fmax(r, 1e-12) - 1; P = vmad(vmad(P, f.x, q.x * k), f.y, q.y * k); }      /* P: out to the round itself, or its own shadow falls on the flats */
           n = vnorm(vmad(vmad(vmul(f.x, g.x / (lx * lx)), f.y, g.y / (ly * ly)), f.z, g.z / (lz * lz)));
         }
-        alb = part_color(e, p, t, q, real, fp, &gloss); nr->mark |= 4;
+        alb = part_color(e, p, t, q, real, fp, &gloss); nr->mark |= 4; if (p->mat == M_GLOW) self = .3 + .7 * fabs(vdot(n, dir));
       } else if (t->kind == T_SLAB) {
         const Slab *s = &slabs[t->ref]; const Bridge *g = &bridges[t->part]; V3 q; what = 0;
         z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = g->f.u; n = v3(t->n[0], t->n[1], t->n[2]); q = vsub(P, vsub(g->at, view.eyed)); q = v3(vdot(q, g->f.e), vdot(q, g->f.n), vdot(q, g->f.u)); h1 = s->msl + q.z;
@@ -1092,6 +1092,7 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
           o.r += sp * L->sun[0]; o.g += sp * L->sun[1]; o.b += sp * L->sun[2];
         }
       }
+      if (self > 0 && !bright) o = cmul(alb, self * 1.3f);                   /* it shines by itself */
       if (glow > 0 && !bright) { float k = glow * (1 - L->day); o.r += k; o.g += k * .70f; o.b += k * .36f; }     /* towns at night */
       c = bright ? o : through_air(o, mass_to(d, h1), dir, L);
     }
