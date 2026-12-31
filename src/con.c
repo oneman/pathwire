@@ -210,28 +210,57 @@ static void foot(Fb *f, const char *t, int k, int y, int L, uint32_t c, int from
   while (at < n && m < 7) { int e = at + room_; if (e >= n) e = n; else { while (e > at && t[e] != ' ') e--; if (e == at) e = at + room_; } cut[m++] = e; at = e + (t[e] == ' '); }
   for (at = i = 0; i < m; i++) { char b[512]; snprintf(b, sizeof b, "%.*s", cut[i] - at, t + at); txt(f, f->w - 10 - txw(b, k), y - (m - 1 - i) * L, b, k, c, 1); at = cut[i] + (t[cut[i]] == ' '); }
 }
+/* where the eye is, in words: the thing beside it, and the nearest place with a name. From high up the bigger places count */
+static void where_text(char *o, size_t n)
+{
+  int i, thing = -1, place = -1; double td = 800, pd = 1e30, dd = 0, b = 0, h = fmax(view.eyealt - view.ground, 0); char t[96] = "", p[128] = "";
+  for (i = 0; i < nents; i++) {
+    const Ent *e = &ents[i]; double d, r; if (!e->label || e->link || e->hide) continue; d = vlen(e->rel);
+    if (defs[e->def].npart) { if (!e->hide && d - e->r < td) { td = d - e->r; thing = i; } }
+    else { r = fmax(d, h * .5) / sqrt(clampd(e->show, 1e4, 3e6)); if (r < pd) { pd = r; place = i; } }
+  }
+  if (thing >= 0) snprintf(t, sizeof t, "%s %.60s", td < 25 ? "at" : "near", ents[thing].label);
+  if (place >= 0) {
+    static const char *const P[] = { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" }; char nm[48]; int up = 1; const char *q = ents[place].label;
+    for (i = 0; q[i] && i < 47; i++) { nm[i] = up && q[i] >= 'a' && q[i] <= 'z' ? q[i] - 32 : q[i]; up = q[i] == ' '; } nm[i] = 0;
+    dd = geo_dist(mpf_get_d(ents[place].geo.lat), mpf_get_d(ents[place].geo.lon), view.eyelat, view.eyelon, &b) / 1609.344; b = fmod(b + 720, 360);
+    if (dd < .6 || dd < h / 1609 * .3) snprintf(p, sizeof p, "%s%s", h > 5000 ? "over " : "", nm); else snprintf(p, sizeof p, dd < 10 ? "%.1f miles %s of %s" : "%.0f miles %s of %s", dd, P[(int)floor(b / 45 + .5) & 7], nm);
+  }
+  snprintf(o, n, "%s%s%s", p, *p && *t ? ", " : "", t);
+}
+void pointer_draw(uint32_t *px, int w, int h)
+{
+  Fb f = { px, w, h }; int k = h >= 1300 ? 2 : 1, x = mouse_x, y = mouse_y, g = 3 * k, l = 6 * k, i;
+  for (i = 1; i >= 0; i--) { uint32_t c = i ? 0x101418 : 0xf4f7f8; int a = i ? 150 : 256; rect(&f, x - g - l - i, y - k / 2 - i, l + 2 * i, k + 2 * i, c, a); rect(&f, x + g + k - i, y - k / 2 - i, l + 2 * i, k + 2 * i, c, a); rect(&f, x - k / 2 - i, y - g - l - i, k + 2 * i, l + 2 * i, c, a); rect(&f, x - k / 2 - i, y + g + k - i, k + 2 * i, l + 2 * i, c, a); }
+}
 void hud_draw(uint32_t *px, int w, int h, int samples)
 {
-  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96]; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
-  int s1 = k > 1 ? k - 1 : 1; double sc, want, len, best = 0; int down, base = 0; L *= s1; nused = 0;      /* down: in a narrow window what is on the right goes under what is on the left */
-  down = w < 54 * 8 * s1 ? 3 * L : 0; room(0, 0, w, 3 * L + 12 + down); room(0, h - 4 * L, w * .5, 4 * L);
+  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96], top[3][256], run[96] = ""; int rec, H; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
+  int s1 = k > 1 ? k - 1 : 1, B = 14 * k, wide; double sc, want, len, best = 0; int down, base = 0; L *= s1; nused = 0;      /* down: in a narrow window what is on the right goes under what is on the left */
+  { static const char *const D[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }, *const M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }; time_t t = time(NULL); struct tm tm; int r = run_secs(), n; localtime_r(&t, &tm);
+    snprintf(top[0], sizeof top[0], "%d:%02d:%02d %s  %s, %s %d", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, tm.tm_sec, tm.tm_hour < 12 ? "AM" : "PM", D[tm.tm_wday], M[tm.tm_mon], tm.tm_mday);
+    where_text(top[1], sizeof top[1]); snprintf(top[2], sizeof top[2], "running %d:%02d:%02d", r / 3600, r / 60 % 60, r % 60);
+    for (i = 0, wide = 0; i < 3; i++) { n = strlen(top[i]); if (n > (w - 20) / (8 * k)) top[i][(w - 20) / (8 * k)] = 0; wide = fmax(wide, txw(top[i], k)); }
+    if ((rec = runs_say(run, sizeof run)) && !shooting) wide = fmax(wide, txw(top[2], k) + 24 * k + txw(run, k)); }
+  down = w < wide + 40 + 30 * 8 * s1 ? 3 * L : 0; H = 3 * B + 4 * k; room(0, 0, wide + 20, H + 3 * L + 12 + down); room(w - 30 * 8 * s1, 0, 30 * 8 * s1, 3 * L + 12); room(0, h - 4 * L, w * .5, 4 * L);
   draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
   if (sel >= 0) draw_sel(&f);
 
-  snprintf(a, sizeof a, "%.*f %c  %.*f %c", cam.dist < 50 ? 8 : 5, fabs(la), la < 0 ? 'S' : 'N', cam.dist < 50 ? 8 : 5, fabs(lo), lo < 0 ? 'W' : 'E'); txt(&f, 10, 8, a, s1, 0xf4f7f8, 1);
-  len_text(ground(la, lo, .01), b, sizeof b); snprintf(a, sizeof a, "ground %s", b); txt(&f, 10, 8 + L, a, s1, 0xf4f7f8, 1);
-  len_text(view.eyealt - view.ground, b, sizeof b); snprintf(a, sizeof a, "eye    %s up", b); txt(&f, 10, 8 + 2 * L, a, s1, 0xf4f7f8, 1);
+  snprintf(a, sizeof a, "%.*f %c  %.*f %c", cam.dist < 50 ? 8 : 5, fabs(la), la < 0 ? 'S' : 'N', cam.dist < 50 ? 8 : 5, fabs(lo), lo < 0 ? 'W' : 'E'); txt(&f, 10, 8 + H, a, s1, 0xdfe6e8, 1);
+  len_text(ground(la, lo, .01), b, sizeof b); snprintf(a, sizeof a, "ground %s", b); txt(&f, 10, 8 + H + L, a, s1, 0xdfe6e8, 1);
+  len_text(view.eyealt - view.ground, b, sizeof b); snprintf(a, sizeof a, "eye    %s up", b); txt(&f, 10, 8 + H + 2 * L, a, s1, 0xdfe6e8, 1);
   { static const char *const P[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }; int z = eastern(world_time); time_t t = (time_t)world_time - z * 3600; struct tm tm; gmtime_r(&t, &tm);
-    if (sun_fixed) snprintf(a, sizeof a, "sun set by hand"); else strftime(a, sizeof a, z == 4 ? "%Y-%m-%d %H:%M EDT" : "%Y-%m-%d %H:%M EST", &tm);
-    txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down, a, s1, 0xf4f7f8, 1);
-    snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + L, a, s1, 0xf4f7f8, 1);
-    snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + 2 * L, a, s1, 0xf4f7f8, 1); }
+    if (sun_fixed) snprintf(a, sizeof a, "sun set by hand"); else strftime(a, sizeof a, z == 4 ? "sun as at %Y-%m-%d %H:%M EDT" : "sun as at %Y-%m-%d %H:%M EST", &tm);
+    txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + (down ? H + down : 0), a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + (down ? H + down : 0) + L, a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + (down ? H + down : 0) + 2 * L, a, s1, 0xf4f7f8, 1); }
 
-  if ((i = runs_say(a, sizeof a)) && w > 100 * 8 * s1 && !shooting) { int x = (w - txw(a, s1)) / 2; if (i == 1) rect(&f, x - 14 * s1, 8 + 2 * s1, 8 * s1, 8 * s1, 0xe03030, 256); txt(&f, x, 8, a, s1, i == 1 ? 0xf4f7f8 : 0xffe08a, 1); }
+  for (i = 0; i < 3; i++) txt(&f, 10, 8 + i * B, top[i], k, i == 1 ? 0xffe08a : 0xffffff, 1);
+  if (rec && !shooting) { int x = 10 + txw(top[2], k) + 14 * k; if (rec == 1) rect(&f, x, 8 + 2 * B + 2 * k, 8 * k, 8 * k, 0xe03030, 256); txt(&f, x + (rec == 1) * 13 * k, 8 + 2 * B, run, k, rec == 1 ? 0xffffff : 0xffe08a, 1); }
 
   /* the scale: a round length at the middle of the view, in metres and in feet */
   sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
-  for (i = 0; i < 2; i++) {
+  if (!cam.walk || cam.up < 4) for (i = 0; i < 2; i++) {      /* on foot it is for what is 5 m off; flying, for nothing */
     int y = h - 16 - (1 - i) * (L + 6); 
     if (!i) { double e = pow(10, floor(log10(want))), m = want / e; len = e * (m >= 5 ? 5 : m >= 2 ? 2 : 1); len_short(len, c, sizeof c, 0); { char *z = strchr(c, '.'); if (z) { char *q = z; while (*q && *q != ' ') q++; { char *t = q; while (t > z && (t[-1] == '0' || t[-1] == '.')) { t--; if (*t == '.') break; } memmove(t, q, strlen(q) + 1); } } } best = len; }
     else {
