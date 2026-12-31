@@ -227,7 +227,7 @@ static void where_text(char *o, size_t n)
 {
   int i, thing = -1, place = -1; double td = 800, pd = 1e30, dd = 0, b = 0, h = fmax(view.eyealt - view.ground, 0); char t[96] = "", p[128] = "";
   for (i = 0; i < nents; i++) {
-    const Ent *e = &ents[i]; double d, r; if (!e->label || e->link || e->hide) continue; d = vlen(e->rel);
+    const Ent *e = &ents[i]; double d, r; if (!e->label || e->link || e->hide || i == guide_leading()) continue; d = vlen(e->rel);      /* what leads you is always beside you */
     if (defs[e->def].npart) { if (!e->hide && d - e->r < td) { td = d - e->r; thing = i; } }
     else { r = fmax(d, h * .5) / sqrt(clampd(e->show, 1e4, 3e6)); if (r < pd) { pd = r; place = i; } }
   }

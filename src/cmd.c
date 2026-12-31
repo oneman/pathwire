@@ -475,11 +475,13 @@ CMD(def)
 }
 static void def_line(int argc, char **argv, const char *line)
 {
-  char err[200]; Part *p; size_t n = strlen(making_src);
+  static const struct { const char *n; int (*f)(Def *, int, char **, char *, size_t); } MANY[] = { { "use", def_use }, { "house", def_house }, { "chimney", def_chimney }, { "fence", def_fence } };      /* one line, many shapes */
+  char err[200]; Part *p; size_t n = strlen(making_src); int i;
   if (!strcmp(argv[0], "{")) return;
   making_src = realloc(making_src, n + strlen(line) + 2); sprintf(making_src + n, "%s\n", line);
   if (!strcmp(argv[0], "}")) { making->src = making_src; making_src = NULL; def_end(making); if (!depth) con_print("%s: %d shapes", making->name, making->npart); making = NULL; changed(); return; }
-  if (!strcmp(argv[0], "use")) { if (!def_use(making, argc, argv, err, sizeof err)) con_print("%s: %s", making->name, err); }
+  for (i = 0; i < 4 && strcmp(argv[0], MANY[i].n); i++) ;
+  if (i < 4) { if (!MANY[i].f(making, argc, argv, err, sizeof err)) con_print("%s: %s", making->name, err); }
   else if ((p = part_parse(argc, argv, err, sizeof err))) def_add(making, p); else con_print("%s: %s", making->name, err);
 }
 /* hours eastern time is behind UTC: 4 from the second Sunday of March to the first of November, else 5 */
@@ -625,7 +627,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "add", c_add, "DEF [NAME] [key=value ...]   put one where the cursor is, or at lat= lon=" }, { "del", c_del, "[NAME]" }, { "copy", c_copy, "[NAME [NEW] [key=value ...]]   another like it, at the cursor" },
   { "set", c_set, "NAME key value   or   VARIABLE number   or nothing, to list the variables" }, { "move", c_move, "NAME EAST NORTH [UP]" }, { "put", c_put, "NAME LAT,LON | OTHER   there, or on top of OTHER" }, { "slide", c_slide, "NAME X0 Y0 X1 Y1   what shift and a drag do" }, { "turn", c_turn, "NAME DEGREES" },
   { "array", c_array, "NAME COUNT X Y   a row of copies" }, { "link", c_link, "A B [TEXT]   join two things and say how far" }, { "mark", c_mark, "twice: measure between two places" }, { "dist", c_dist, "A B" },
-  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism loft board, or use NAME) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
+  { "def", c_def, "NAME \"about\" [level] ; shapes (box taper cyl ball prism loft board house chimney fence, or use NAME) ; }   a new kind of thing" }, { "defs", c_defs, "[PART OF NAME]" }, { "list", c_list, "[PART OF NAME]" }, { "info", c_info, "[NAME]" },
   { "exec", c_exec, "FILE   do the commands in it" },
   { "select", c_select, "[NAME | next | prev]" }, { "click", c_click, "[X Y]   select what is there" }, { "goto", c_go, "NAME | LAT LON [DISTANCE [HEADING [TILT]]]" }, { "look", c_look, "HEADING [TILT [DISTANCE]]" },
   { "pan", c_pan, "RIGHT FORWARD" }, { "orbit", c_orbit, "HEADING TILT   turn by" }, { "zoom", c_zoom, "FACTOR [X Y]" }, { "walk", c_walk, "[0|1]   stand on the ground" }, { "tryout", c_tryout, "[DIRECTORY [\"COMMAND\" ...]]   fly about and look for holes and hitches; keep every 25th picture" }, { "fly", c_fly, "[0|1]   be somewhere and look out: w goes where you look" },

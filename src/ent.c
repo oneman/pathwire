@@ -14,15 +14,16 @@
 #include "pw.h"
 
 Def *defs; int ndefs; Ent *ents; int nents, sel = -1, ents_version;
-const char *const MAT_NAME[NMAT] = { "plain", "steel", "brick", "concrete", "asphalt", "wood", "glass", "windows", "marble", "rubber", "paper", "lattice", "glow" };
-static const uint32_t MAT_COLOR[NMAT] = { 0xc8c8c4, 0xb9bec4, 0x9c4f3c, 0xa8a59c, 0x4a4b4e, 0xb98a55, 0x7fa3b5, 0xb8aa98, 0xe9e6de, 0x26262a, 0xf4f2ea, 0x8a8f96, 0xff2a1a };
+const char *const MAT_NAME[NMAT] = { "plain", "steel", "brick", "concrete", "asphalt", "wood", "glass", "windows", "marble", "rubber", "paper", "lattice", "boards", "shingles", "sash", "leaves", "glow" };
+static const uint32_t MAT_COLOR[NMAT] = { 0xc8c8c4, 0xb9bec4, 0x9c4f3c, 0xa8a59c, 0x4a4b4e, 0xb98a55, 0x7fa3b5, 0xb8aa98, 0xe9e6de, 0x26262a, 0xf4f2ea, 0x8a8f96, 0xe6e0d0, 0x6f665b, 0xe9e3d3, 0x3f5a2c, 0xff2a1a };
+uint32_t material_color(int mat) { return MAT_COLOR[mat]; }
 static const struct { const char *n; uint32_t c; } COLOR[] = {
   { "white", 0xf2f2ee }, { "black", 0x1c1c1e }, { "grey", 0x8c8f92 }, { "gray", 0x8c8f92 }, { "silver", 0xc3c7cb }, { "red", 0xb8252c }, { "green", 0x1f7a4a },
   { "blue", 0x1f4fa3 }, { "yellow", 0xf2c230 }, { "orange", 0xe5701f }, { "brown", 0x6e4a2f }, { "tan", 0xcdb48a }, { "navy", 0x1b2a49 }, { "gold", 0xd4a537 },
   { "copper", 0xb06a43 }, { "verdigris", 0x6fa08c }, { "cream", 0xefe6d0 }, { "haze", 0x8b959c }, { "schoolbus", 0xf0a81c }, { "hiviz", 0xc6e02a }, { "sky", 0x7fb4e0 }, { "pink", 0xe59ab0 },
 };
 
-static int color_of(const char *s, uint32_t *c)
+int color_of(const char *s, uint32_t *c)
 {
   size_t i; char *e;
   if (*s == '#') { *c = strtoul(s + 1, &e, 16); return !*e && e > s + 1; }
@@ -35,7 +36,7 @@ int ent_find(const char *n) { int i; for (i = 0; i < nents; i++) if (!strcasecmp
 
 /* ---- definitions ---- */
 static int runs(const Part *p) { return p->kind == P_CYL || p->kind == P_PRISM || p->kind == P_LOFT; }
-static void spin(Part *p)                 /* turned axes: roll about x, pitch about y, then yaw about z */
+void part_turn(Part *p)                   /* turned axes: roll about x, pitch about y, then yaw about z */
 {
   double cy = cos(p->yaw * RAD), sy = sin(p->yaw * RAD), cp = cos(p->pitch * RAD), sp = sin(p->pitch * RAD), cr = cos(p->roll * RAD), sr = sin(p->roll * RAD);
   p->bx = v3(cy * cp, sy * cp, -sp);
@@ -52,6 +53,13 @@ static void outline_fill(const double *r, int n, unsigned short **tri, int *ntri
   memset(&b, 0, sizeof b); b.nring = 1; b.n = n; b.ring = ring; b.pt = malloc(2 * n * sizeof *b.pt);
   for (i = 0; i < 2 * n; i++) b.pt[i] = r[i];
   block_triangulate(&b); *tri = b.tri; *ntri = b.ntri; free(b.pt);
+}
+
+void part_outline(Part *p, double *r, double *top, int n)                    /* a prism's, or a loft's two: x y pairs in its own axes, either way round; top follows r in memory. The part keeps them */
+{
+  int i, k, m = top ? 2 : 1; p->n = n; p->poly = r; p->top = top;
+  if (outline_area(r, n) + (m > 1 ? outline_area(top, n) : 0) < 0) for (k = 0; k < m; k++) for (i = 0; i < n / 2; i++) { double *u = r + 2 * (k * n + i), *v = r + 2 * (k * n + n - 1 - i), x = u[0], y = u[1]; u[0] = v[0]; u[1] = v[1]; v[0] = x; v[1] = y; }
+  outline_fill(p->poly, n, &p->tri, &p->ntri); if (m > 1) outline_fill(p->top, n, &p->ttri, &p->ntop);
 }
 
 Part *part_parse(int argc, char **argv, char *err, size_t nerr)
@@ -91,11 +99,10 @@ Part *part_parse(int argc, char **argv, char *err, size_t nerr)
 #define QP(d, s) (mpq_set(p->qp[d], q[s]))
 #define QS(d, s) (mpq_set(p->qs[d], q[s]))
   if (p->kind == P_PRISM || p->kind == P_LOFT) {
-    int m = p->kind == P_LOFT ? 2 : 1, n = p->n = (nq - 2) / 2 / m, along = p->axis == 'x' ? 0 : p->axis == 'y' ? 1 : 2; double *r = malloc(2 * n * m * sizeof *r);
-    QP(along, 0); QS(2, 1); p->poly = r; if (m > 1) p->top = r + 2 * n;
+    int m = p->kind == P_LOFT ? 2 : 1, n = (nq - 2) / 2 / m, along = p->axis == 'x' ? 0 : p->axis == 'y' ? 1 : 2; double *r = malloc(2 * n * m * sizeof *r);
+    QP(along, 0); QS(2, 1);
     for (i = 0; i < 2 * n * m; i++) r[along == 1 ? i ^ 1 : i] = mpq_get_d(q[i + 2]);                       /* along y the pairs are x z, which is left-handed */
-    if (outline_area(r, n) + (m > 1 ? outline_area(p->top, n) : 0) < 0) for (k = 0; k < m; k++) for (i = 0; i < n / 2; i++) { double *u = r + 2 * (k * n + i), *v = r + 2 * (k * n + n - 1 - i), x = u[0], y = u[1]; u[0] = v[0]; u[1] = v[1]; v[0] = x; v[1] = y; }
-    outline_fill(p->poly, n, &p->tri, &p->ntri); if (m > 1) outline_fill(p->top, n, &p->ttri, &p->ntop);
+    part_outline(p, r, m > 1 ? r + 2 * n : NULL, n);
   } else {
     QP(0, 0); QP(1, 1); QP(2, 2);
     if (p->kind == P_CYL) { QS(0, 3); QS(1, 3); QS(2, 4); mpq_set(p->qt[0], q[nq > 5 ? 5 : 3]); }
@@ -105,7 +112,7 @@ Part *part_parse(int argc, char **argv, char *err, size_t nerr)
   for (i = 0; i < 3; i++) { p->p[i] = mpq_get_d(p->qp[i]); p->s[i] = mpq_get_d(p->qs[i]); }
   p->t[0] = mpq_get_d(p->qt[0]); p->t[1] = mpq_get_d(p->qt[1]);
   for (i = 0; i < argc; i++) mpq_clear(q[i]);
-  free(q); spin(p);
+  free(q); part_turn(p);
   return p;
 bad:
   if (q) { for (i = 0; i < argc; i++) mpq_clear(q[i]); free(q); }
@@ -161,9 +168,17 @@ Def *def_begin(const char *name, const char *about)
 }
 void def_add(Def *d, Part *p) { d->part = realloc(d->part, (d->npart + 1) * sizeof *d->part); d->part[d->npart++] = *p; free(p); }
 static V3 yawed(V3 a, double c, double s) { return v3(a.x * c - a.y * s, a.x * s + a.y * c, a.z); }
+void parts_stand(Def *d, int from, const double at[3], double yaw)           /* moves the shapes from there on: turned about 0 0 0, and that put at `at` */
+{
+  double c = cos(yaw * RAD), s = sin(yaw * RAD); int k;
+  for (k = from; k < d->npart; k++) {
+    Part *p = &d->part[k]; V3 m = yawed(v3(p->p[0], p->p[1], p->p[2]), c, s);
+    p->p[0] = at[0] + m.x; p->p[1] = at[1] + m.y; p->p[2] = at[2] + m.z; p->yaw += yaw; p->bx = yawed(p->bx, c, s); p->by = yawed(p->by, c, s); p->bz = yawed(p->bz, c, s);
+  }
+}
 int def_use(Def *d, int argc, char **argv, char *err, size_t nerr)          /* the shapes of another definition, stood where this one wants them */
 {
-  double at[3], yaw = 0, c, s; mpq_t q; const char *e; int i, k, n = 0, j = argc > 1 ? def_find(argv[1]) : -1; Part *p;
+  double at[3], yaw = 0; mpq_t q; const char *e; int i, n = 0, j = argc > 1 ? def_find(argv[1]) : -1;
   if (argc < 2) { snprintf(err, nerr, "use NAME X Y Z [yaw=]"); return 0; }
   if (j < 0) { snprintf(err, nerr, "nothing is called %s to use here", argv[1]); return 0; }
   if (j >= d - defs) { snprintf(err, nerr, "%s has to be there before what uses it", argv[1]); return 0; }     /* or a saved world could not be read back */
@@ -174,11 +189,9 @@ int def_use(Def *d, int argc, char **argv, char *err, size_t nerr)          /* t
     else break;
   }
   mpq_clear(q); if (i < argc || n != 3) { snprintf(err, nerr, "use NAME X Y Z [yaw=]"); return 0; }
-  c = cos(yaw * RAD); s = sin(yaw * RAD); d->part = realloc(d->part, (d->npart + defs[j].npart) * sizeof *d->part);
-  for (k = 0; k < defs[j].npart; k++) {                                      /* outlines and words are shared: a part never lets go of its own */
-    V3 m; p = &d->part[d->npart++]; *p = defs[j].part[k]; m = yawed(v3(p->p[0], p->p[1], p->p[2]), c, s);
-    p->p[0] = at[0] + m.x; p->p[1] = at[1] + m.y; p->p[2] = at[2] + m.z; p->yaw += yaw; p->bx = yawed(p->bx, c, s); p->by = yawed(p->by, c, s); p->bz = yawed(p->bz, c, s);
-  }
+  i = d->npart; d->part = realloc(d->part, (i + defs[j].npart) * sizeof *d->part);
+  if (defs[j].npart) memcpy(d->part + i, defs[j].part, defs[j].npart * sizeof *d->part);                /* outlines and words are shared: a part never lets go of its own */
+  d->npart += defs[j].npart; parts_stand(d, i, at, yaw);
   return 1;
 }
 static void near_together(const Part *p, int *o, int n)                      /* in halves, across the longest way, down to 16 */

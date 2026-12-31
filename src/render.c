@@ -237,7 +237,7 @@ static const float LINE_FAR[10] =  { 1500, 300, 70, 40, 14, 9, 900, 6000, 500, 2
 static void line_sides(const Line *l, float *left, float *right)             /* the lanes, then what is paved beside them: 4 ft on the left, or 10 from three lanes up, and 10 on the right */
 {
   float h = l->lanes * (l->ramp && l->lanes == 1 ? 4.8768f : LANE) / 2;
-  if (!l->lanes) *left = *right = LINE_HW[l->cls]; else { *left = h + (l->lanes > 2 ? 3.048f : 1.2192f); *right = h + (l->ramp ? 2.4384f : 3.048f); }
+  if (!l->lanes) *left = *right = l->wide > 0 ? l->wide : LINE_HW[l->cls]; else { *left = h + (l->lanes > 2 ? 3.048f : 1.2192f); *right = h + (l->ramp ? 2.4384f : 3.048f); }
 }
 
 static _Thread_local double road_reach;                                      /* how far off a road still matters, m */
@@ -854,7 +854,28 @@ static Col wall(int mat, Col c, double a, double b, double fp, double seed)   /*
     if (y > .28 && y < .80 && x > .27 && x < .73) { int fr = fabs(x - .5) < .012 || fabs(y - .54) < .01; return cmix(c, fr ? col(0xe8e6de) : cmul(col(0x3c4c5a), .7f + .6f * hash2((int64_t)floor(a / 3.2) + (int64_t)(seed * 977), (int64_t)floor(b / s))), k); }
     if (y > .24 && y < .28 && x > .24 && x < .76) return cmix(c, cmul(c, 1.25f), k);
   }
+  if (mat == M_BOARDS && fp < .1) {                                          /* six inches of each show, and it throws a shadow on the one below */
+    double row = floor(b / .1524), y = b / .1524 - row; float k = fp < .02 ? 1 : (.1 - fp) / .08;
+    return cmul(c, (1 + k * ((hash2((int64_t)row, (int64_t)(seed * 7)) - .5f) * .08f - .10f * ((float)y - .5f))) * (y > .9 ? 1 - .5f * k : 1));
+  }
   return c;
+}
+static Col shingles(Col c, double a, double b, double fp)                    /* a along the course, b up the roof */
+{
+  double row = floor(b / .14), y = b / .14 - row, x = a / .13 + 7.3 * hash2((int64_t)row, 11), n = floor(x); float k = fp < .02 ? 1 : fp < .12 ? (.12 - fp) / .1 : 0;
+  c = cmul(c, 1 + .22f * grit(a, b, fmax(fp, .05))); if (k <= 0) return c;
+  return cmul(c, (1 + (hash2((int64_t)n, (int64_t)row) - .5f) * .42f * k) * (y < .1 || x - n < .06 ? 1 - .45f * k : 1));
+}
+static Col sash(Col c, double a, double b, double w, double h, double fp, double seed, float *gloss)      /* a frame 4 in wide, and in it two sashes of panes about 10 by 13 in */
+{
+  double x = fmin(a + w / 2, w / 2 - a), y = fmin(b, h - b), u, v; int nx, ny; Col g;
+  if (x < .1 || y < .1) return fmin(x, y) > .088 && fp < .03 ? cmul(c, .6f) : c;
+  w -= .28; h -= .28; a += w / 2; b -= .14; if (a < 0 || a > w || b < 0 || b > h || fabs(b - h / 2) < .02) return c;
+  nx = (int)fmax(1, floor(w / .27 + .5)); ny = 2 * (int)fmax(1, floor(h / .68 + .5)); u = a / w * nx; v = b / h * ny;
+  g = cmul(col(0x36434e), .7f + .6f * hash2((int64_t)(seed * 977) + (int64_t)floor(u), (int64_t)floor(v))); *gloss = .9f;
+  if (fp > .02) return cmix(g, c, .22f);
+  if (fabs(u - floor(u + .5)) * w / nx < .011 || fabs(v - floor(v + .5)) * h / ny < .011) { *gloss = 0; return c; }
+  return g;
 }
 
 static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, double fp, float *gloss)
@@ -888,9 +909,14 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
     Frame g = part_frame(e, p); V3 m = v3(t->n[0], t->n[1], t->n[2]); double u = vdot(m, g.x) / vlen(g.x), v = vdot(m, g.y) / vlen(g.y); a = (real.y * u - real.x * v) / fmax(hypot(u, v), 1e-9);
   }
   switch (p->mat) {
-  case M_BRICK: case M_WINDOWS: if (f < 4 || f == 6) c = wall(p->mat, c, a, b, fp, e->yaw); else c = cmul(c, 1 + .1f * grit(a, b, fmax(fp, .001))); break;
+  case M_BRICK: case M_WINDOWS: case M_BOARDS:
+    if ((p->kind == P_PRISM || p->kind == P_LOFT) && p->axis != 'z') { double up = p->axis == 'x' ? real.y : real.x; a = f == 2 ? real.z : p->axis == 'x' ? real.x : real.y; b = up; f = 2; }      /* a gable: its courses lie level too */
+    if (f < 4 || f == 6) c = wall(p->mat, c, a, b, fp, e->yaw); else c = cmul(c, 1 + .1f * grit(a, b, fmax(fp, .001))); break;
   case M_STEEL: *gloss = .55f; c = cmul(c, 1 + .10f * (vnoise(a / fmax(fp * 40, .02), b / fmax(fp * 1.5, .00012)) - .5f)); break;
   case M_GLASS: *gloss = .9f; break;
+  case M_SHINGLES: c = shingles(c, a, p->kind == P_LOFT ? b * 1.4 : b, fp); break;
+  case M_SASH: if (f == 2 || f == 3) c = sash(c, a, b, p->s[0] * kx, p->s[2] * kz, fp, p->p[0] + 3 * p->p[1] + 7 * p->p[2], gloss); break;
+  case M_LEAVES: c = cmul(c, fmaxf(.2f, 1 + .8f * grit(a, b, fmax(fp, .03)))); break;
   case M_WOOD: { double g = kx * p->s[0] > kz * p->s[2] || f > 3 ? 0 : 1, u = g ? b : a, v = g ? a : b; c = cmul(c, 1 + .28f * (vnoise(u * 3, v * 90 + 3 * vnoise(u * 2, v * 9)) - .5f) + .10f * (vnoise(u * 14, v * 420) - .5f)); break; }
   case M_LATTICE: if (fp < .4) { double s = 2.4, u = (a + b) / s, v = (a - b) / s; u -= floor(u); v -= floor(v); if (!(u < .12 || v < .12)) c = cmul(c, .42f); } else c = cmul(c, .55f); break;
   case M_PAPER: case M_PLAIN: case M_GLOW: break;
@@ -920,7 +946,7 @@ static float dashes(double along, double fp) { double u = fmod(along, 12.192) - 
 static Col line_color(const Seg *g, double d, double along, double fp, float *a)      /* d: how far left of its line, m; a: how much of the pixel it covers */
 {
   static const uint32_t FAR[10] = { 0xe59a3c, 0xe9b95c, 0xf0dfa0, 0xeee9d8, 0xe6e4dc, 0xdcdad4, 0x2f5f86, 0xf4f0e6, 0xcfc9b8, 0x6b6b6b };
-  int cls = g->cls, i; double least = LINE_PX[cls] * (g->ramp ? .65 : 1) * fp, l = fmax(g->left, least), r = fmax(g->right, least);
+  int cls = g->cls, i; double least = LINE_PX[cls] * (g->ramp == 1 ? .65 : 1) * fp, l = fmax(g->left, least), r = fmax(g->right, least);
   float k = clampd(fmax((1.4 - fp) / .8, (2500 - view.eyealt + view.ground) / 1500), 0, 1); Col c = col(FAR[cls]);      /* seen from low down it is tarmac to the horizon */
   *a = cov(d - (l - r) / 2, (l + r) / 2, fp) * clampd((LINE_FAR[cls] - fp) / (.3 * LINE_FAR[cls]), 0, 1);
   if (cls == 7 || cls == 8) { *a *= .6f; return c; }
@@ -930,13 +956,13 @@ static Col line_color(const Seg *g, double d, double along, double fp, float *a)
     s = cmix(cmul(col(0x8a8379), 1 + .35f * grit(d, along, fmax(fp, .004))), col(0x5a5048), t); s = cmix(s, col(0xa39a90), cov(fabs(d) - .7535, .036, fp)); return cmix(c, s, q);
   }
   if (k > 0) {                                                               /* near enough to be a road, not a line on a map */
-    Col q = cmul(col(cls < 2 ? 0x6a6a69 : 0x5b5b5d), 1 + .16f * grit(d, along, fmax(fp, .002))); float w = 0, y = 0;
+    Col q = cmul(col(g->ramp == 2 ? 0x8d8270 : cls < 2 ? 0x6a6a69 : 0x5b5b5d), 1 + .16f * grit(d, along, fmax(fp, .002))); float w = 0, y = 0;
     if (g->lanes) {                                                          /* one way: yellow on the left, white on the right, dashes between lanes */
       double lw = g->ramp && g->lanes == 1 ? 4.8768 : LANE, h = g->lanes * lw / 2;
       if (fabs(d) > h) q = cmul(q, 1.12f);
       y = cov(d - h, .076, fp); w = cov(d + h, .076, fp); i = (int)floor(d / lw + g->lanes / 2. + .5);
       if (i > 0 && i < g->lanes) w = fmaxf(w, cov(d - (i - g->lanes / 2.) * lw, .076, fp) * dashes(along, 3 * fp));
-    } else {
+    } else if (g->ramp != 2) {
       double e = g->left - fabs(d);
       if (cls <= 1) { w = fmaxf(cov(e - 1.8, .06, fp), cov(d, .06, fp) * dashes(along, 3 * fp)); if (e < 1.5) q = cmul(q, 1.12f); }
       else if (cls <= 4) { y = cov(fabs(d) - .1, .05, fp); w = cov(e - .3, .05, fp); }
@@ -974,7 +1000,7 @@ static Col ground_color(const Tri *t, const Patch *p, double u, double v, double
       if (fp > LINE_FAR[g->cls] || (g->up && fp < UP * rate)) continue;
       s = clampd((px * ex + py * ey) / ((double)g->len * g->len), 0, 1); px -= s * ex; py -= s * ey; d = copysign(sqrt(px * px + py * py), ex * py - ey * px);
       if ((in = fmax(d > 0 ? g->left : g->right, LINE_PX[g->cls] * fp) + fp / 2 - fabs(d)) <= 0) continue;
-      q = in - 1e5 * (2 * g->cls + g->ramp); j = q > key[0] ? 0 : q > key[1] ? 1 : 2; if (j == 2) continue;
+      q = in - 1e5 * (2 * g->cls + (g->ramp == 1)); j = q > key[0] ? 0 : q > key[1] ? 1 : 2; if (j == 2) continue;
       if (!j) { top[1] = top[0]; key[1] = key[0]; off[1] = off[0]; run[1] = run[0]; }
       top[j] = g; key[j] = q; off[j] = d; run[j] = g->s0 + s * g->len;
     }

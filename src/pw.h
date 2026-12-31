@@ -76,7 +76,7 @@ typedef struct {
   double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
   void *mip[16]; int mw[16], mh[16];
 } Layer;
-typedef struct { int cls, name, n, lanes, ramp, up, under; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does; up: it is on a bridge or a bank, see Slab; under: in a tunnel, so not to be seen */
+typedef struct { int cls, name, n, lanes, ramp, up, under; float wide; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does; up: it is on a bridge or a bank, see Slab; under: in a tunnel, so not to be seen */
 typedef struct {                         /* a building: a footprint and a height */
   const char *name;
   int nring, n, ntri; int *ring; float *pt; unsigned short *tri;   /* east north pairs about the middle */
@@ -121,7 +121,7 @@ int    tree_mesh(int kind, float (**v)[3], uint32_t **info);
 
 /* ---- ent.c: what is on it ---- */
 enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD, P_LOFT };
-enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, M_GLOW, NMAT };
+enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, M_BOARDS, M_SHINGLES, M_SASH, M_LEAVES, M_GLOW, NMAT };     /* boards: weatherboarding; sash: a window with its frame, panes and all */
 extern const char *const MAT_NAME[NMAT];
 typedef struct {
   int kind, mat, rule;                   /* rule: 1 inches in 1/16, 2 millimetres, 3 yards painted across a field */
@@ -163,6 +163,9 @@ void ent_del(int i);  void ents_clear(void);
 Part *part_parse(int argc, char **argv, char *err, size_t nerr);
 Def *def_begin(const char *name, const char *about);
 void def_add(Def *d, Part *p);  void def_end(Def *d);  int def_use(Def *d, int argc, char **argv, char *err, size_t nerr);
+void part_turn(Part *p);  void part_outline(Part *p, double *r, double *top, int n);  void parts_stand(Def *d, int from, const double at[3], double yaw);  int color_of(const char *s, uint32_t *c);  uint32_t material_color(int mat);
+/* ---- house.c ---- */
+int def_house(Def *d, int argc, char **argv, char *err, size_t nerr);  int def_fence(Def *d, int argc, char **argv, char *err, size_t nerr);  int def_chimney(Def *d, int argc, char **argv, char *err, size_t nerr);
 void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, const char **text);
 
 /* ---- render.c ---- */
