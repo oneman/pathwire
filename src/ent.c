@@ -266,7 +266,7 @@ void ents_work_out(void)
 {
   int i, j; round_++;
   for (i = 0; i < nents; i++) work_out(&ents[i]);
-  for (i = 0; i < nblocks; i++) blocks[i].hide = 0;
+  for (i = 0; i < nblocks; i++) blocks[i].hide = !(blocks[i].h > 0);
   for (j = 0; j < nents; j++) if (ents[j].clear > 0) {        /* clear=60m: this stands in for the plain buildings round it */
     double la = mpf_get_d(ents[j].geo.lat), lo = mpf_get_d(ents[j].geo.lon), kx = m_per_lon(la), ky = m_per_lat(la);
     for (i = 0; i < nblocks; i++) if (hypot((blocks[i].lon - lo) * kx, (blocks[i].lat - la) * ky) < ents[j].clear) blocks[i].hide = 1;
