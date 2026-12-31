@@ -917,7 +917,7 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
   case M_SHINGLES: c = shingles(c, a, p->kind == P_LOFT ? b * 1.4 : b, fp); break;
   case M_SASH: if (f == 2 || f == 3) c = sash(c, a, b, p->s[0] * kx, p->s[2] * kz, fp, p->p[0] + 3 * p->p[1] + 7 * p->p[2], gloss); break;
   case M_LEAVES: c = cmul(c, fmaxf(.2f, 1 + .8f * grit(a, b, fmax(fp, .03)))); break;
-  case M_WOOD: { double g = kx * p->s[0] > kz * p->s[2] || f > 3 ? 0 : 1, u = g ? b : a, v = g ? a : b; c = cmul(c, 1 + .28f * (vnoise(u * 3, v * 90 + 3 * vnoise(u * 2, v * 9)) - .5f) + .10f * (vnoise(u * 14, v * 420) - .5f)); break; }
+  case M_WOOD: { double g = kx * p->s[0] > kz * p->s[2] || (f > 3 && f != 6) ? 0 : 1, u = g ? b : a, v = g ? a : b; c = cmul(c, 1 + .28f * (vnoise(u * 3, v * 90 + 3 * vnoise(u * 2, v * 9)) - .5f) + .10f * (vnoise(u * 14, v * 420) - .5f)); break; }
   case M_LATTICE: if (fp < .4) { double s = 2.4, u = (a + b) / s, v = (a - b) / s; u -= floor(u); v -= floor(v); if (!(u < .12 || v < .12)) c = cmul(c, .42f); } else c = cmul(c, .55f); break;
   case M_PAPER: case M_PLAIN: case M_GLOW: break;
   case M_RUBBER: c = cmul(c, 1 + .2f * grit(a, b, fmax(fp, .0004))); break;

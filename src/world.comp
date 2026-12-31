@@ -515,7 +515,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   case 14: if (f == 2 || f == 3) { vec4 w = sash(c, a, b, p.s.x * e.sc.x, p.s.z * e.sc.z, fp, p.p.x + 3. * p.p.y + 7. * p.p.z); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } break;
   case 15: s.alb = c * max(.2, 1. + .8 * grit(A_, B_, max(fp, .03))); break;
   case 6: s.f0 = vec3(.05); s.rough = .01; s.alb = c * .4; break;
-  case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
+  case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3 && f != 6); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
   case 11: if (fp < .4) { float u = fract((a + b) / 2.4), v = fract((a - b) / 2.4); if (!(u < .12 || v < .12)) s.alb = c * .42; } else s.alb = c * .55; break;
   case 0: s.f0 = vec3(.04); s.rough = .18; break;
   case 10: break;

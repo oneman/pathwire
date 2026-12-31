@@ -2,7 +2,7 @@
  *
  *   house X Y Z  LENGTH WIDTH EAVES RIDGE  [gable|hip|gambrel|shed] [a material] [bays=5 floors=2 dormers=3 chimneys=lr ...]
  *   chimney X Y Z  LENGTH WIDTH HEIGHT
- *   fence pickets|palings|rails|gate|hedge|wall HEIGHT  X Y Z  X Y Z ...
+ *   fence pickets|palings|rails|logs|gate|hedge|wall HEIGHT  X Y Z  X Y Z ...
  *
  * They leave ordinary boxes and prisms behind, so nothing that draws, measures
  * or stands on things has to know about them. A house has its ridge along x and
@@ -188,7 +188,7 @@ int def_chimney(Def *d, int argc, char **argv, char *err, size_t nerr)
 }
 
 /* ---- fences */
-enum { PICKETS, PALINGS, RAILS, GATE, HEDGE, WALL };
+enum { PICKETS, PALINGS, RAILS, GATE, HEDGE, WALL, LOGS, NKIND };
 static Part *comb(Def *d, uint32_t c, double len, double h, double rise, const Part *same)     /* a bay of pickets, 3 in wide and 3 in apart, cut from one outline with the board along their feet */
 {
   int n = (int)fmax(1, floor(len / .1524)), i, m = 0; double g = len / n, w = .0762, *q; Part *p;
@@ -202,12 +202,14 @@ static Part *comb(Def *d, uint32_t c, double len, double h, double rise, const P
   p = outline(d, M_WOOD, c, 'y', 0, .02, q, m / 2); free(q); return p;
 }
 
+static double part(double x, double y) { double v = sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - floor(v); }      /* 0 to 1, and the same every time */
+
 int def_fence(Def *d, int argc, char **argv, char *err, size_t nerr)
 {
-  static const char *const KIND[] = { "pickets", "palings", "rails", "gate", "hedge", "wall" }; static const uint32_t COLOR_[] = { 0xe8e4d8, 0x9a8f7c, 0x8f8473, 0xe8e4d8, 0x3f5a2c, 0x9c5a47 };
+  static const char *const KIND[] = { "pickets", "palings", "rails", "gate", "hedge", "wall", "logs" }; static const uint32_t COLOR_[] = { 0xe8e4d8, 0x9a8f7c, 0x8f8473, 0xe8e4d8, 0x3f5a2c, 0x9c5a47, 0x8b7d68 };
   int kind, i, k, n = 0; double *v = malloc((argc + 1) * sizeof *v), h, thick = 0; uint32_t c; const char *e; mpq_t q;
-  mpq_init(q); for (kind = 0; kind < 6 && (argc < 2 || strcmp(argv[1], KIND[kind])); kind++) ;
-  if (kind == 6) { snprintf(err, nerr, "fence pickets|palings|rails|gate|hedge|wall HEIGHT  X Y Z  X Y Z ..."); goto bad; }
+  mpq_init(q); for (kind = 0; kind < NKIND && (argc < 2 || strcmp(argv[1], KIND[kind])); kind++) ;
+  if (kind == NKIND) { snprintf(err, nerr, "fence pickets|palings|rails|logs|gate|hedge|wall HEIGHT  X Y Z  X Y Z ..."); goto bad; }
   c = COLOR_[kind];
   for (i = 2; i < argc; i++) {
     if (len_parse(argv[i], &e, q) && !*e) { v[n++] = mpq_get_d(q); continue; }
@@ -223,6 +225,12 @@ int def_fence(Def *d, int argc, char **argv, char *err, size_t nerr)
     if (len < .05) continue;
     ux = dx / len; uy = dy / len; pitch = -atan2(dz, len) / RAD; bays = kind == GATE || kind == HEDGE || kind == WALL ? 1 : (int)fmax(1, floor(len / 2.44 + .6)); l = len / bays;
 #define ON(s, o) a[0] + ux * (s) - uy * (o), a[1] + uy * (s) + ux * (o)
+    if (kind == LOGS) {                                                      /* a palisade: split logs side by side in a trench, no two of a height, pegged to two rails behind them */
+      int m = (int)fmax(1, floor(len / .2 + .5));
+      for (k = 0; k < m; k++) { double s = (k + .5) * len / m, o = h * (.94 + .1 * part(a[0] + s * 7, a[1])), r = .088 + .022 * part(a[1] - s * 5, a[0]); put(d, P_CYL, M_WOOD, darker(c, .84 + .3 * part(s * 3, a[0] + a[1])), ON(s, 0), a[2] + dz * s / len - .6, r, r, o + .6)->t[0] = r * .94; }
+      for (k = 0; k < 2; k++) turned(box(d, M_WOOD, darker(c, .9), ON(len / 2, .13), (a[2] + b[2]) / 2 + h * (k ? .76 : .3), hypot(len, dz), .07, .13), yaw, pitch, 0);
+      continue;
+    }
     if (kind == HEDGE) { turned(box(d, M_LEAVES, c, ON(len / 2, 0), (a[2] + b[2]) / 2 - .1, hypot(len, dz) + thick * .9, thick, h + .1), yaw, pitch, 0); continue; }
     if (kind == WALL) {
       turned(box(d, M_BRICK, c, ON(len / 2, 0), (a[2] + b[2]) / 2 - .6, hypot(len, dz) + thick * .98, thick, h + .6 - .1), yaw, pitch, 0);
