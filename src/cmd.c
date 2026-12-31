@@ -558,7 +558,7 @@ static double held[12], pushed[5];
 CMD(stick) { int i; for (i = 0; i < 5; i++) pushed[i] = i + 1 < argc ? clampd(atof(argv[i + 1]), -1, 1) : 0; dirty = 1; }
 CMD(listen)
 {
-  if (argc < 2) { sound_say(); con_print("sound is %s", sound_state()); return; }
+  if (argc < 2) { if (!strncmp(sound_state(), "off", 3)) { view_set(win_w, win_h); sound_hear(1); } sound_say(); con_print("sound is %s", sound_state()); return; }
   view_set(win_w, win_h); sound_hear(1); if (sound_wav(argv[1], argc > 2 ? clampd(atof(argv[2]), .1, 600) : 10)) con_print("wrote %s", argv[1]); else con_print("cannot write %s", argv[1]);
 }
 CMD(devices) { (void)argc; (void)argv; hid_list(con_print); }
