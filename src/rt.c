@@ -165,17 +165,18 @@ typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3]
 typedef struct { uint64_t verts, tris; float sc[3], color[3]; int part0, hascolor; float alt, seed; } GEnt;
 typedef struct { uint64_t verts, tris; } GCell;
 typedef struct { float at[3], e[3], n[3], u[3], h, r, base, s, s2; } GBlock;
+typedef struct { float at[3], e[3], n[3], u[3], a[2], b[2], s0, left, right, alt, x, y, lit; int kind, cls, lanes, ramp, of; } GSlab;
 typedef struct {
-  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees; double grid_lat, grid_lon, grid_ky, grid_kx;
+  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees, slabs, spans; double grid_lat, grid_lon, grid_ky, grid_kx;
   float r[3], u[3], f[3], pr[3], pu[3], pf[3], deye[3], k[4], pk[4], jit[2]; int size[2], psize[2], out[2];
   float sun[3], sunu[3], sunv[3], up[3], eyen[3], eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, spare; uint32_t frame, n; int mesh; float town[4];
 } GFrame;
-_Static_assert(sizeof(GPatch) == 176 && sizeof(GPart) == 132 && sizeof(GEnt) == 56 && sizeof(GBlock) == 68, "as in world.comp");
+_Static_assert(sizeof(GPatch) == 176 && sizeof(GPart) == 132 && sizeof(GEnt) == 56 && sizeof(GBlock) == 68 && sizeof(GSlab) == 112, "as in world.comp");
 static void f3(float *o, V3 v) { o[0] = v.x; o[1] = v.y; o[2] = v.z; }
 static void lin3(float *o, uint32_t c) { int i; for (i = 0; i < 3; i++) o[i] = pow((c >> (16 - 8 * i) & 255) / 255., 2.2); }
 static float hash2(int64_t x, int64_t y) { uint64_t h = (uint64_t)x * 0x9E3779B97F4A7C15ull ^ (uint64_t)y * 0xC2B2AE3D27D4EB4Full; h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32; return (h & 0xffffff) * (1.f / 16777216); }
 
-static Mem m_layers, m_grid, m_font, m_blue, m_patches, m_index, m_parts, m_ents, m_text, m_cells, m_blocks;
+static Mem m_layers, m_grid, m_font, m_blue, m_patches, m_index, m_parts, m_ents, m_text, m_cells, m_blocks, m_slabs, m_spans;
 
 static int send_layers(void)
 {
@@ -523,6 +524,38 @@ static void find_buildings(void)
   put(&m_blocks, gb, nblocks * sizeof *gb); put(&m_cells, gc, nstreet * sizeof *gc); free(gb); free(gc); free(v); free(t);
 }
 
+/* ------------------------------------------------------------------ bridges and banks: the same for all of them within a mile or so */
+static Street *span; static int nspan = -1;
+static int by_span(const void *a, const void *b) { const Bridge *p = &bridges[*(const int *)a], *q = &bridges[*(const int *)b]; long x = lround(p->lat / CELL) * 100000 + lround(p->lon / CELL), y = lround(q->lat / CELL) * 100000 + lround(q->lon / CELL); return x < y ? -1 : x > y ? 1 : *(const int *)a - *(const int *)b; }
+static int town_by(double la, double lo) { int i; for (i = 0; i < 5; i++) if (cover_at(la + (i == 1 ? .0015 : i == 2 ? -.0015 : 0), lo + (i == 3 ? .0015 : i == 4 ? -.0015 : 0), 10) == C_BUILT) return 1; return 0; }
+static const unsigned char SIDE[6][4] = { { 4, 5, 1, 0 }, { 5, 6, 2, 1 }, { 6, 7, 3, 2 }, { 7, 4, 0, 3 }, { 7, 6, 5, 4 }, { 0, 1, 2, 3 } };
+static void find_bridges(void)
+{
+  int *o, a, b, i, j, k, f, n, cap = 0; GSlab *gs; GCell *gc; float (*v)[3] = NULL; uint32_t *t = NULL;
+  if (nspan >= 0) return;
+  nspan = 0; if (!nslabs) return;
+  o = malloc(nbridges * sizeof *o); for (i = 0; i < nbridges; i++) o[i] = i;
+  qsort(o, nbridges, sizeof *o, by_span); span = calloc(nbridges, sizeof *span); gs = calloc(nslabs, sizeof *gs); gc = calloc(nbridges, sizeof *gc);
+  for (a = 0; a < nbridges; a = b) {
+    const Bridge *p = &bridges[o[a]]; Street *s = &span[nspan]; long c = lround(p->lat / CELL) * 100000 + lround(p->lon / CELL); s->mid = p->at; n = 0;
+    for (b = a; b < nbridges && lround(bridges[o[b]].lat / CELL) * 100000 + lround(bridges[o[b]].lon / CELL) == c; b++) {
+      const Bridge *q = &bridges[o[b]]; V3 at = vsub(q->at, s->mid); int lit = town_by(q->lat, q->lon); s->r = fmax(s->r, vlen(vsub(q->mid, s->mid)) + q->r);
+      if (n + 12 * q->n > cap) { cap = 2 * (n + 12 * q->n); v = realloc(v, cap * 36); t = realloc(t, cap * 4); }
+      for (j = q->first; j < q->first + q->n; j++) {
+        const Slab *l = &slabs[j]; GSlab *g = &gs[j]; V3 w[8]; f3(g->at, at); f3(g->e, q->f.e); f3(g->n, q->f.n); f3(g->u, q->f.u); memcpy(g->a, l->a, 8); memcpy(g->b, l->b, 8); g->s0 = l->s0; g->left = l->left; g->right = l->right; g->alt = l->msl; g->x = fmod(l->lon * 88000, 512); g->y = fmod(l->lat * 111000, 512); g->lit = lit; g->kind = l->kind; g->cls = l->cls; g->lanes = l->lanes; g->ramp = l->ramp; g->of = l->of;
+        for (k = 0; k < 8; k++) w[k] = vmad(vmad(vmad(at, q->f.e, l->c[k][0]), q->f.n, l->c[k][1]), q->f.u, l->c[k][2]);
+        for (f = 0; f < 6; f++) if (!(l->skip >> f & 1)) { const unsigned char *z = SIDE[f]; OUT(w[z[0]], w[z[1]], w[z[2]], (uint32_t)j | (uint32_t)f << 28); OUT(w[z[0]], w[z[2]], w[z[3]], (uint32_t)j | (uint32_t)f << 28); }
+      }
+    }
+    if (n) {
+      Job jb; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv = (n * 36 + 255) & ~255; tri_geo(&jb, 1, 3 * n, 0, n); z = geo_size(&jb); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) break;
+      s->g.verts = MEM_AT(s->m); s->g.tris = s->g.verts + nv + ((z.accelerationStructureSize + 255) & ~(VkDeviceSize)255); send(MEM_BUF(s->m), s->m.off, v, n * 36); send(MEM_BUF(s->m), s->m.off + (s->g.tris - s->g.verts), t, n * 4);
+      tri_geo(&jb, s->g.verts, 3 * n, 0, n); s->addr = tree_new(&jb, &z, MEM_BUF(s->m), s->m.off + nv, &s->as); s->n = n; gc[nspan++] = s->g;
+    }
+  }
+  put(&m_slabs, gs, nslabs * sizeof *gs); put(&m_spans, gc, nspan * sizeof *gc); free(gs); free(gc); free(v); free(t); free(o);
+}
+
 /* ------------------------------------------------------------------ pictures the card keeps, and the steps of a frame */
 typedef struct { VkImage i; VkDeviceMemory m; VkImageView v; int w, h; } Img;
 enum { I_ALB, I_NRM0, I_NRM1, I_OWN, I_Z0, I_Z1, I_RAW, I_HIST0, I_HIST1, I_MOM0, I_MOM1, I_TA, I_TB, I_TAA0, I_TAA1, I_SUM, I_SCREEN, NIMG };
@@ -671,13 +704,14 @@ static int set_now, frames, stills; static uint32_t holes_; static GFrame last_;
 
 static void find_all(void)                                                   /* where everything is from the eye: the top of the tree */
 {
-  VkAccelerationStructureInstanceKHR *in; int i, k, n = 0, room = nshow + nents + nstreet + 1, nt = 0; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkWriteDescriptorSetAccelerationStructureKHR wa = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, .accelerationStructureCount = 1, .pAccelerationStructures = &top }; VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &wa, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR };
+  VkAccelerationStructureInstanceKHR *in; int i, k, n = 0, room = nshow + nents + nstreet + nspan + 1, nt = 0; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkWriteDescriptorSetAccelerationStructureKHR wa = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, .accelerationStructureCount = 1, .pAccelerationStructures = &top }; VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &wa, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR };
   for (i = 0; i < nwoods; i++) nt += woods[i]->live; room += nt;
   if (fr[fi].ins.size < room * sizeof *in) { buf_free(&fr[fi].ins); if (!buf_new(&fr[fi].ins, 2 * room * sizeof *in, FROM_HERE)) return; } in = (void *)fr[fi].ins.p;
 #define INST(X_, Y_, Z_, O_, id_, mask_, kind_, addr_) do { V3 c_[4] = { X_, Y_, Z_, O_ }; VkAccelerationStructureInstanceKHR q_; int r_; for (r_ = 0; r_ < 4; r_++) { q_.transform.matrix[0][r_] = c_[r_].x; q_.transform.matrix[1][r_] = c_[r_].y; q_.transform.matrix[2][r_] = c_[r_].z; } q_.instanceCustomIndex = id_; q_.mask = mask_; q_.instanceShaderBindingTableRecordOffset = kind_; q_.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR; q_.accelerationStructureReference = addr_; in[n++] = q_; } while (0)
   for (i = 0; i < nshow; i++) if (show[i]->addr) INST(v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1), vsub(show[i]->mid, view.eyed), show[i]->slot, 1, 1, show[i]->addr);
   for (i = 0; i < nents; i++) { Ent *e = &ents[i]; e->rel = fix_sub(&e->fix, &view.eye); if (e->hide || (k = ent_mesh[i]) < 0 || e->r * view.fy < .2 * (vlen(vadd(e->rel, e->mid)) - e->r)) continue; INST(vmul(e->bx, e->sc[0]), vmul(e->by, e->sc[1]), vmul(e->bz, e->sc[2]), e->rel, i, 2, 2, mesh[k]->addr); }
   if (VAR(V_BLOCKS)) for (i = 0; i < nstreet; i++) { V3 o = vsub(street[i].mid, view.eyed); if (vlen(o) < 2e6) INST(v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1), o, i, 4, 3, street[i].addr); }
+  if (VAR(V_ROADS)) for (i = 0; i < nspan; i++) { V3 o = vsub(span[i].mid, view.eyed); if (vlen(o) - span[i].r < 1.25 * UP * view.fy * (view.h ? (double)win_h / view.h : 1)) INST(v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1), o, i, 4, 5, span[i].addr); }
   for (i = 0; i < nwoods; i++) { const Wood *o = woods[i]; V3 q = vsub(o->mid, view.eyed); for (k = 0; k < o->live; k++) { VkAccelerationStructureInstanceKHR z_; const float *m = o->m[k]; uint32_t id; V3 a = v3(q.x + m[3], q.y + m[7], q.z + m[11]), z = v3(m[2], m[6], m[10]); double l = vdot(z, z), u = clampd(-vdot(a, z) / l, .2, 1), g; V3 b = vmad(a, z, u); if ((g = vdot(b, b)) < l * .16 && g < 400) continue;      /* not one the eye is in, or nearly */
     memcpy(&id, m + 12, 4); memcpy(z_.transform.matrix, m, 48); z_.transform.matrix[0][3] = a.x; z_.transform.matrix[1][3] = a.y; z_.transform.matrix[2][3] = a.z; z_.instanceCustomIndex = id; z_.mask = 8; z_.instanceShaderBindingTableRecordOffset = 4; z_.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR; z_.accelerationStructureReference = kinds[id & 7].addr; in[n++] = z_; } }
   build_now(); memset(&j, 0, sizeof j); j.g = (VkAccelerationStructureGeometryKHR){ .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR, .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR, .geometry.instances = { .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, .data.deviceAddress = fr[fi].ins.addr } };
@@ -715,8 +749,8 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
   fi ^= 1; begin(); set_now = fi; tick++; sweep();
   if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; }
-  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); find_woods(); } find_objects(); find_buildings(); find_all();
-  memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0;
+  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); find_woods(); } find_objects(); find_buildings(); find_bridges(); find_all();
+  memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
   { int i = n ? n : frames % 32; g.jit[0] = i ? halton(i, 2) - .5 : 0; g.jit[1] = i ? halton(i, 3) - .5 : 0; }
   if (!last_eye.x->_mp_d) fix_init(&last_eye);
@@ -785,6 +819,17 @@ int rt_pick(double x, double y, int w, int h, Pick *p)
 #define TRY(a_, b_, c_) do { t = hit_tri(O, D, a_, b_, c_); if (t > view.near && t < best) { best = t; kind = 3; id = block_order[q->kid + k]; } } while (0)
         for (r = 0; r < g->nring; r++) for (j = g->ring[r]; j < g->ring[r + 1]; j++) { const float *u = g->pt + 2 * j, *v = g->pt + 2 * (j + 1 < g->ring[r + 1] ? j + 1 : g->ring[r]); float A_[3] = { u[0], u[1], 0 }, B_[3] = { v[0], v[1], 0 }, C_[3] = { v[0], v[1], g->h }, D_[3] = { u[0], u[1], g->h }; TRY(A_, B_, C_); TRY(A_, C_, D_); }
         for (j = 0; j < g->ntri; j++) { float T[3][3]; for (r = 0; r < 3; r++) { T[r][0] = g->pt[2 * g->tri[3*j+r]]; T[r][1] = g->pt[2 * g->tri[3*j+r] + 1]; T[r][2] = g->h; } TRY(T[0], T[1], T[2]); }
+      }
+    }
+  }
+  if (nslabs && VAR(V_ROADS)) {
+    int stack[64], sp = 0; V3 o = view.eyed, inv = v3(1 / d.x, 1 / d.y, 1 / d.z); double most_ = fmin(best, UP * view.fy); stack[sp++] = 0;
+    while (sp) {
+      const Node *q = &slab_nodes[stack[--sp]]; double t0 = 0, t1 = most_, a, b; AX(x) AX(y) AX(z) if (t0 > t1) continue;
+      if (!q->n) { stack[sp++] = q->kid; stack[sp++] = (int)(q - slab_nodes) + 1; continue; }
+      for (k = 0; k < q->n; k++) {
+        int l = slab_order[q->kid + k]; const Slab *g = &slabs[l]; const Bridge *B = &bridges[g->of]; V3 c = vsub(view.eyed, B->at), O = v3(vdot(c, B->f.e), vdot(c, B->f.n), vdot(c, B->f.u)), D = v3(vdot(d, B->f.e), vdot(d, B->f.n), vdot(d, B->f.u));
+        for (j = 0; j < 12; j++) { const unsigned char *z = SIDE[j >> 1]; if (g->skip >> (j >> 1) & 1) continue; t = hit_tri(O, D, g->c[z[0]], g->c[z[j & 1 ? 2 : 1]], g->c[z[j & 1 ? 3 : 2]]); if (t > view.near && t < most_) { best = most_ = t; kind = 4; id = l; } }
       }
     }
   }

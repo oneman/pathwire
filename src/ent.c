@@ -235,6 +235,7 @@ static void work_out(Ent *e)
     if (i >= 0 && &ents[i] != e) { work_out(&ents[i]); held = ent_top(&ents[i], la, lo_, &h, &top); } else if (i < 0 && !strcmp(s, "roof")) { held = roof_top(la, lo_, &h); top = f.u; }
     if (held) { c = h + 2e-5; if (!level) { x = vnorm(vmad(x, top, -vdot(x, top))); y = vcross(top, x); up = top; } }
   }
+  if (e->agl && !held && (s = ent_get(e, "on")) && !strcmp(s, "bridge") && ent_find(s) < 0 && deck_top(la, lo_, &c, &top)) { held = 1; c += 2e-5; if (!level) { x = vnorm(vmad(x, top, -vdot(x, top))); y = vcross(top, x); up = top; } }
   if (e->agl) {
     double ky = m_per_lat(la), kx = m_per_lon(la), lift = 0; s = ent_get(e, "alt");
     if (!level && !held && L > 0) {                                  /* lie along the ground, and clear of every bump under it */

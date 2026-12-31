@@ -1,4 +1,4 @@
-/* data.c - load what tools/bake.py made: height, water and cover grids, roads and rivers, buildings. */
+/* data.c - load what tools/bake.py made: height, water and cover grids, roads and rivers, buildings, bridges. */
 #include <dirent.h>
 #include <math.h>
 #include <stdio.h>
@@ -10,6 +10,7 @@
 Layer layers[MAXLAYER]; int nlayers;
 Line *lines; int nlines; const char **line_names;
 Block *blocks; int nblocks; Node *nodes; int *block_order;
+Slab *slabs; int nslabs; Bridge *bridges; int nbridges; Node *slab_nodes; int *slab_order;
 
 /* a file is a header, then the raw and packed sizes, then zlib data */
 static unsigned char *unpack(const char *path, void *head, size_t nhead, size_t *nraw)
@@ -175,7 +176,7 @@ static void load_lines(const char *path)
     unsigned short a[2]; uint32_t c; int64_t x = 0, y = 0; Line *l = &lines[i]; int32_t d[2];
     memcpy(a, p, 4); memcpy(&c, p + 4, 4); p += 8;
     if (c > (size_t)(e - p) / 8 || a[1] >= hd[0]) break;
-    l->cls = a[0]; l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
+    l->cls = a[0] & 255; l->lanes = a[0] >> 8 & 15; l->ramp = a[0] >> 12 & 1; l->up = a[0] >> 13 & 1; l->name = a[1]; l->n = c; l->pt = pt; l->la0 = l->lo0 = 1e9; l->la1 = l->lo1 = -1e9;
     for (j = 0; j < (int)c; j++, p += 8, pt += 2) {
       memcpy(d, p, 8); x += d[0]; y += d[1]; pt[0] = y * 1e-6; pt[1] = x * 1e-6;
       l->la0 = fmin(l->la0, pt[0]); l->la1 = fmax(l->la1, pt[0]); l->lo0 = fmin(l->lo0, pt[1]); l->lo1 = fmax(l->lo1, pt[1]);
@@ -260,12 +261,13 @@ static void load_blocks(const char *path)
   free(ll); free(r);
 }
 
-/* a tree of boxes over the buildings, for shadows */
-static int node_build(int *ord, int from, int n, int *top)
+/* a tree of boxes over balls, for shadows */
+static const V3 *ball_at; static const float *ball_r;
+static int node_build(Node *tree, int *ord, int from, int n, int *top)
 {
-  int id = (*top)++, i, ax, mid; Node *q = &nodes[id]; V3 lo = v3(1e30, 1e30, 1e30), hi = v3(-1e30, -1e30, -1e30), d;
+  int id = (*top)++, i, ax, mid; Node *q = &tree[id]; V3 lo = v3(1e30, 1e30, 1e30), hi = v3(-1e30, -1e30, -1e30), d;
   for (i = from; i < from + n; i++) {
-    Block *b = &blocks[ord[i]]; double r = hypot(b->r, b->h / 2) + 1; V3 c = vmad(b->at, b->f.u, b->h / 2);
+    double r = ball_r[ord[i]]; V3 c = ball_at[ord[i]];
     lo = v3(fmin(lo.x, c.x - r), fmin(lo.y, c.y - r), fmin(lo.z, c.z - r)); hi = v3(fmax(hi.x, c.x + r), fmax(hi.y, c.y + r), fmax(hi.z, c.z + r));
   }
   q->lo = lo; q->hi = hi;
@@ -273,18 +275,23 @@ static int node_build(int *ord, int from, int n, int *top)
   d = vsub(hi, lo); ax = d.x > d.y ? d.x > d.z ? 0 : 2 : d.y > d.z ? 1 : 2; mid = n / 2;
   { int l = from, h = from + n - 1, k = from + mid;          /* quickselect the median */
     while (l < h) {
-      double pv = (&blocks[ord[(l + h) / 2]].at.x)[ax]; int a = l, b = h;
-      while (a <= b) { while ((&blocks[ord[a]].at.x)[ax] < pv) a++; while ((&blocks[ord[b]].at.x)[ax] > pv) b--; if (a <= b) { int t = ord[a]; ord[a] = ord[b]; ord[b] = t; a++; b--; } }
+      double pv = (&ball_at[ord[(l + h) / 2]].x)[ax]; int a = l, b = h;
+      while (a <= b) { while ((&ball_at[ord[a]].x)[ax] < pv) a++; while ((&ball_at[ord[b]].x)[ax] > pv) b--; if (a <= b) { int t = ord[a]; ord[a] = ord[b]; ord[b] = t; a++; b--; } }
       if (k <= b) h = b; else if (k >= a) l = a; else break;
     } }
-  node_build(ord, from, mid, top); i = node_build(ord, from + mid, n - mid, top);   /* the left kid follows its parent */
-  nodes[id].kid = i; nodes[id].n = 0;
+  node_build(tree, ord, from, mid, top); i = node_build(tree, ord, from + mid, n - mid, top);   /* the left kid follows its parent */
+  tree[id].kid = i; tree[id].n = 0;
   return id;
+}
+static void tree_over(int n, const V3 *at, const float *r, Node **tree, int **ord)
+{
+  int i, top = 0; *tree = malloc((2 * (size_t)n + 2) * sizeof **tree); *ord = malloc((size_t)n * sizeof **ord); for (i = 0; i < n; i++) (*ord)[i] = i;
+  ball_at = at; ball_r = r; node_build(*tree, *ord, 0, n, &top);
 }
 
 void blocks_settle(void)
 {
-  int i, j, top = 0;
+  int i, j;
   for (i = 0; i < nblocks; i++) {
     Block *b = &blocks[i]; double lo = 1e9, hi = -1e9, kx = m_per_lon(b->lat), ky = m_per_lat(b->lat);
     for (j = 0; j < b->ring[1]; j++) { double g = ground(b->lat + b->pt[2*j+1] / ky, b->lon + b->pt[2*j] / kx, 1); lo = fmin(lo, g); hi = fmax(hi, g); }
@@ -292,16 +299,150 @@ void blocks_settle(void)
     b->at = ecef(b->lat, b->lon, b->base); b->f = enu_at(b->lat, b->lon);
   }
   if (nblocks <= 0) return;
-  nodes = malloc((2 * (size_t)nblocks + 2) * sizeof *nodes); block_order = malloc((size_t)nblocks * sizeof *block_order);
-  for (i = 0; i < nblocks; i++) block_order[i] = i;
-  node_build(block_order, 0, nblocks, &top);
+  { V3 *at = malloc(nblocks * sizeof *at); float *r = malloc(nblocks * sizeof *r);
+    for (i = 0; i < nblocks; i++) { Block *b = &blocks[i]; at[i] = vmad(b->at, b->f.u, b->h / 2); r[i] = hypot(b->r, b->h / 2) + 1; }
+    tree_over(nblocks, at, r, &nodes, &block_order); free(at); free(r); }
+}
+
+/* ---- bridges, and the banks up to them ---- */
+#define DEEP 1.45                                             /* a deck with its girders, as in tools/decks.py */
+static int capslab;
+static Slab *slab_new(int kind, int skip)
+{
+  Slab *s; Bridge *p = &bridges[nbridges - 1]; if (nslabs == capslab) slabs = realloc(slabs, (capslab = capslab ? 2 * capslab : 65536) * sizeof *slabs);
+  s = &slabs[nslabs++]; memset(s, 0, sizeof *s); s->kind = kind; s->skip = skip; s->lat = p->lat; s->lon = p->lon; s->msl = p->msl; s->of = nbridges - 1; p->n++; return s;
+}
+static void bridge_new(double la, double lo, double h)
+{
+  static int cap; Bridge *p; if (nbridges == cap) bridges = realloc(bridges, (cap = cap ? 2 * cap : 4096) * sizeof *bridges);
+  p = &bridges[nbridges++]; p->first = nslabs; p->n = 0; p->lat = la; p->lon = lo; p->msl = h; p->at = ecef(la, lo, h); p->f = enu_at(la, lo);
+}
+/* from a place with an offset in metres east and north, and a height, to metres from the span's own place */
+static void corner(float *c, double la, double lo, double x, double y, double h)
+{
+  const Bridge *p = &bridges[nbridges - 1]; V3 q = vsub(ecef(la + y / m_per_lat(la), lo + x / m_per_lon(la), h), p->at); c[0] = vdot(q, p->f.e); c[1] = vdot(q, p->f.n); c[2] = vdot(q, p->f.u);
+}
+static void slabs_done(void)
+{
+  int i, j, k; V3 *at = malloc(nslabs * sizeof *at); float *r = malloc(nslabs * sizeof *r);
+  for (i = 0; i < nbridges; i++) {
+    Bridge *p = &bridges[i]; V3 lo = v3(1e30, 1e30, 1e30), hi = v3(-1e30, -1e30, -1e30), m;
+    for (j = p->first; j < p->first + p->n; j++) {
+      Slab *s = &slabs[j]; double q = 0; m = v3(0, 0, 0); for (k = 0; k < 8; k++) m = vadd(m, v3(s->c[k][0] / 8, s->c[k][1] / 8, s->c[k][2] / 8));
+      for (k = 0; k < 8; k++) q = fmax(q, vlen(vsub(v3(s->c[k][0], s->c[k][1], s->c[k][2]), m)));
+      s->r = q; s->mid = vadd(p->at, vmad(vmad(vmul(p->f.e, m.x), p->f.n, m.y), p->f.u, m.z)); at[j] = s->mid; r[j] = q;
+      lo = v3(fmin(lo.x, m.x - q), fmin(lo.y, m.y - q), fmin(lo.z, m.z - q)); hi = v3(fmax(hi.x, m.x + q), fmax(hi.y, m.y + q), fmax(hi.z, m.z + q));
+    }
+    m = vmul(vadd(lo, hi), .5); p->r = vlen(vsub(hi, m)); p->mid = vadd(p->at, vmad(vmad(vmul(p->f.e, m.x), p->f.n, m.y), p->f.u, m.z));
+  }
+  if (nslabs) tree_over(nslabs, at, r, &slab_nodes, &slab_order);
+  free(at); free(r);
+}
+
+int slab_under(V3 at, V3 way, double *t)
+{
+  static const unsigned char T[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } }; int stack[64], sp = 0, k, i, hit = -1; V3 inv = v3(1 / way.x, 1 / way.y, 1 / way.z);
+  if (nslabs) stack[sp++] = 0;
+  while (sp) {
+    const Node *q = &slab_nodes[stack[--sp]]; double t0 = 0, t1 = hit < 0 ? 1e30 : *t;
+    for (k = 0; k < 3; k++) { double o = (&at.x)[k], v = (&inv.x)[k], a = ((&q->lo.x)[k] - o) * v, b = ((&q->hi.x)[k] - o) * v; t0 = fmax(t0, fmin(a, b)); t1 = fmin(t1, fmax(a, b)); }
+    if (!(t0 <= t1)) continue;
+    if (!q->n) { stack[sp++] = q->kid; stack[sp++] = (int)(q - slab_nodes) + 1; continue; }
+    for (k = 0; k < q->n; k++) {
+      int id = slab_order[q->kid + k]; const Slab *s = &slabs[id]; const Enu f = bridges[s->of].f; V3 o, d, c[4]; if (s->skip & 32) continue;
+      o = vsub(at, bridges[s->of].at); o = v3(vdot(o, f.e), vdot(o, f.n), vdot(o, f.u)); d = v3(vdot(way, f.e), vdot(way, f.n), vdot(way, f.u));
+      for (i = 0; i < 4; i++) c[i] = vsub(v3(s->c[i][0], s->c[i][1], s->c[i][2]), o);
+      for (i = 0; i < 2; i++) {                                /* inside all three edges, seen along the ray */
+        V3 a = c[T[i][0]], b = c[T[i][1]], e = c[T[i][2]], n = vcross(vsub(b, a), vsub(e, a)); double u = vdot(d, vcross(a, b)), v = vdot(d, vcross(b, e)), w = vdot(d, vcross(e, a)), g = vdot(d, n), z;
+        if (((u < 0 || v < 0 || w < 0) && (u > 0 || v > 0 || w > 0)) || fabs(g) < 1e-12) continue;
+        z = vdot(a, n) / g; if (z > 0 && (hit < 0 || z < *t)) { *t = z; hit = id; }
+      }
+    }
+  }
+  return hit;
+}
+int deck_top(double la, double lo, double *h, V3 *n)
+{
+  double t, g[3], k = .02, ky = m_per_lat(la), kx = m_per_lon(la); int i, s = -1; Enu f = enu_at(la, lo); V3 dn = vmul(f.u, -1);
+  for (i = 0; i < 3; i++) {                                    /* there, and 2 cm east and north of there */
+    int q = slab_under(ecef(la + (i == 2) * k / ky, lo + (i == 1) * k / kx, 9000), dn, &t); if (!i) { if (q < 0 || slabs[q].kind > S_BANK) return 0; s = q; } g[i] = q == s ? 9000 - t : g[0];
+  }
+  *h = g[0]; *n = vnorm(vmad(vmad(f.u, f.e, -(g[1] - g[0]) / k), f.n, -(g[2] - g[0]) / k)); return 1;
+}
+
+typedef struct { double la, lo, zl, zr, L[2], R[2], sl, sr, gl, gr; int fl; } Post;   /* a cross section: the two edges of the paving, how far the banks spread, and the ground there */
+static void stretch(const Post *p, int n, int cls, int lanes, int ramp, double wl, double wr)
+{
+  int i, k, e; double run = 0, since = 1e9;
+  for (i = 0; i + 1 < n; i++) {
+    const Post *a = p + i, *b = a + 1; int bridge = a->fl & 1, was = i && since < 1e9 && (p[i - 1].fl & 1) == bridge, next = i + 2 < n && (b->fl & 1) == bridge; Slab *s; double kx = m_per_lon(a->la), ky = m_per_lat(a->la), len = hypot((b->lo - a->lo) * kx, (b->la - a->la) * ky), high[2];
+    if (since > 1200) { bridge_new(a->la, a->lo, (a->zl + a->zr) / 2); since = 0; }
+    s = slab_new(bridge ? S_DECK : S_BANK, (was ? 8 : 0) | (next ? 2 : 0) | (bridge ? 0 : 16)); s->cls = cls; s->lanes = lanes; s->ramp = ramp; s->left = wl; s->right = wr; s->s0 = fmod(run, 48.768);
+    for (e = 0; e < 2; e++) {
+      const Post *q = e ? b : a; float c[3]; double lx = q->L[0], ly = q->L[1], rx = q->R[0], ry = q->R[1], in = 1.1, zl = q->zl - DEEP, zr = q->zr - DEEP, kl = 1 - in / wl, kr = 1 - in / wr;      /* a deck is a trough: narrower under */
+      if (!bridge) { zl = fmin(q->gl - .5, q->zl - .05); zr = fmin(q->gr - .5, q->zr - .05); kl = 1 + q->sl / wl; kr = 1 + q->sr / wr; }
+      corner(s->c[e], q->la, q->lo, rx, ry, q->zr); corner(s->c[3 - e], q->la, q->lo, lx, ly, q->zl); corner(s->c[4 + e], q->la, q->lo, rx * kr, ry * kr, zr); corner(s->c[7 - e], q->la, q->lo, lx * kl, ly * kl, zl);
+      corner(c, q->la, q->lo, 0, 0, (q->zl + q->zr) / 2); (e ? s->b : s->a)[0] = c[0]; (e ? s->b : s->a)[1] = c[1];
+    }
+    high[0] = fmin(a->zl - a->gl, b->zl - b->gl); high[1] = fmin(a->zr - a->gr, b->zr - b->gr);
+    for (k = 0; k < 2; k++) {                                /* a railing down each side of a bridge, and along the top of a wall */
+      double w = k ? wr : wl, f0 = 1, f1 = 1 + .38 / w, sp = k ? fmin(a->sr, b->sr) : fmin(a->sl, b->sl), top = cls == 9 ? .25 : .81; int no = a->fl >> (1 + k) & 1, wall = high[k] > 1.5 && sp < .9 * high[k];
+      if (no || (!bridge && !wall)) continue;
+      s = slab_new(S_RAIL, was && !(p[i - 1].fl >> (1 + k) & 1) && bridge ? 8 : 0); if (next && !(b->fl >> (1 + k) & 1) && bridge) s->skip |= 2;
+      for (e = 0; e < 2; e++) {
+        const Post *q = e ? b : a; const double *o = k ? q->R : q->L; double z = k ? q->zr : q->zl, in = k ? f0 : f1, out = k ? f1 : f0;      /* corners 0 1 on the right */
+        corner(s->c[e], q->la, q->lo, o[0] * out, o[1] * out, z + top); corner(s->c[3 - e], q->la, q->lo, o[0] * in, o[1] * in, z + top);
+        corner(s->c[4 + e], q->la, q->lo, o[0] * out, o[1] * out, z - .5); corner(s->c[7 - e], q->la, q->lo, o[0] * in, o[1] * in, z - .5);
+      }
+    }
+    run += len; since += len;
+  }
+}
+
+/* an upright box from z0 to z1, its middle at x, y from the place; u: along the road; half as long and wide */
+static void post(double la, double lo, double x, double y, const double *u, double hl, double hw, double z0, double z1, int skip)
+{
+  static const int A[4] = { -1, 1, 1, -1 }, B[4] = { 1, 1, -1, -1 }; int k; Slab *s = slab_new(S_PIER, skip);
+  for (k = 0; k < 8; k++) { int j = k & 3; corner(s->c[k], la, lo, x + u[0] * hl * A[j] + u[1] * hw * B[j], y + u[1] * hl * A[j] - u[0] * hw * B[j], k < 4 ? z1 : z0); }
+}
+
+static void load_decks(const char *path)
+{
+  char m[4]; size_t n, pts, need; unsigned char *r = unpack(path, m, 4, &n), *p; uint32_t hd[3], i, k, at = 0; Post *q; int32_t *d; int64_t s[4] = { 0, 0, 0, 0 };
+  if (!r) return;
+  if (memcmp(m, "PWD1", 4) || n < 12) { free(r); return; }
+  memcpy(hd, r, 12); pts = hd[1]; need = 12 + (size_t)hd[0] * 16 + pts * 27 + (size_t)hd[2] * 20;      /* stretches, points, piers */
+  if (n != need) { free(r); fprintf(stderr, "pathwire: %s is cut short\n", path); return; }
+  q = calloc(pts + 1, sizeof *q); d = malloc((pts * 4 + 1) * sizeof *d); p = r + 12 + (size_t)hd[0] * 16; memcpy(d, p, pts * 16); p += pts * 16;
+  for (i = 0; i < pts; i++) {
+    int16_t o[4]; int j; for (j = 0; j < 4; j++) { s[j] += d[j * pts + i]; memcpy(&o[j], p + 2 * (j * pts + i), 2); }
+    q[i].lo = s[0] * 1e-7; q[i].la = s[1] * 1e-7; q[i].zl = s[2] * .001; q[i].zr = s[3] * .001; q[i].L[0] = o[0] * .01; q[i].L[1] = o[1] * .01; q[i].R[0] = o[2] * .01; q[i].R[1] = o[3] * .01;
+    q[i].fl = p[8 * pts + i]; q[i].sl = p[9 * pts + i] * .1; q[i].sr = p[10 * pts + i] * .1;
+    { double kx = 1 / m_per_lon(q[i].la), ky = 1 / m_per_lat(q[i].la), a = 1 + q[i].sl / fmax(hypot(q[i].L[0], q[i].L[1]), .1), b = 1 + q[i].sr / fmax(hypot(q[i].R[0], q[i].R[1]), .1);
+      q[i].gl = ground(q[i].la + q[i].L[1] * a * ky, q[i].lo + q[i].L[0] * a * kx, 5); q[i].gr = ground(q[i].la + q[i].R[1] * b * ky, q[i].lo + q[i].R[0] * b * kx, 5); }
+  }
+  p += pts * 11;
+  for (i = 0; i < hd[0]; i++) {
+    unsigned char *h = r + 12 + (size_t)i * 16; float w[2]; uint32_t c; memcpy(w, h + 4, 8); memcpy(&c, h + 12, 4);
+    if (c > pts - at) break;
+    stretch(q + at, c, h[0] > 9 ? 5 : h[0], h[1], h[2], fmax(w[0], 1), fmax(w[1], 1)); at += c;
+  }
+  for (i = 0; i < hd[2]; i++, p += 20) {
+    int32_t c[2], t; int16_t o[4]; double la, lo, L, R, w, u[2], x, g, z, x0, y0; int cols; memcpy(c, p, 8); memcpy(o, p + 8, 8); memcpy(&t, p + 16, 4);
+    lo = c[0] * 1e-7; la = c[1] * 1e-7; z = t * .001 + .1; g = ground(la, lo, 5); L = hypot(o[0], o[1]) * .01 - 1; R = hypot(o[2], o[3]) * .01 - 1; w = L + R; if (w < 1) continue;
+    x = hypot(o[0] - o[2], o[1] - o[3]); u[0] = (o[1] - o[3]) / x; u[1] = -(o[0] - o[2]) / x;      /* the way the road runs */
+    bridge_new(la, lo, z); x0 = -u[1] * (L - R) / 2; y0 = u[0] * (L - R) / 2; cols = w < 9 ? 1 : (int)(w / 7 + 1.5);
+    post(la, lo, x0, y0, u, .75, w / 2, z - 1.3, z, 0);
+    for (k = 0; k < (uint32_t)cols; k++) { double f = cols > 1 ? (k + .5) / cols * w - w / 2 : 0, hw = cols > 1 ? .55 : fmin(1.4, w * .2) + .2; if (z - g > 14) hw *= 1.4; post(la, lo, x0 - u[1] * f, y0 + u[0] * f, u, cols > 1 ? hw : .6, hw, g - 1.5, z - 1.2, 48); }
+  }
+  slabs_done(); free(q); free(d); free(r);
 }
 
 static int by_fineness(const void *a, const void *b) { double x = ((const Layer *)a)->per, y = ((const Layer *)b)->per; return x < y ? -1 : x > y; }
 
 int data_load(const char *dir)
 {
-  DIR *d = opendir(dir); struct dirent *e; char p[1024]; int i;
+  DIR *d = opendir(dir); struct dirent *e; char p[1024], decks[1024] = ""; int i;
   if (!d) return 0;
   while ((e = readdir(d))) {
     const char *x = strrchr(e->d_name, '.');
@@ -310,11 +451,13 @@ int data_load(const char *dir)
     if (!strcmp(x, ".pwl")) load_layer(p, e->d_name);
     else if (!strcmp(x, ".pwv") && !lines) load_lines(p);
     else if (!strcmp(x, ".pwb") && !blocks) load_blocks(p);
+    else if (!strcmp(x, ".pwd") && !slabs) strcpy(decks, p);
   }
   closedir(d);
   for (i = 0; i < nlayers; i++) mips(&layers[i]);
   qsort(layers, nlayers, sizeof *layers, by_fineness);
   index_layers();
   blocks_settle();
+  if (*decks) load_decks(decks);
   return nlayers;
 }
