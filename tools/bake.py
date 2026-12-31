@@ -34,6 +34,8 @@ LAYERS = {
     'corridor':  (36.80, 39.05, -77.75, -76.10, 1600),    # ~65 m, shipyard to DC
     'peninsula': (36.90, 37.50, -77.00, -76.20, 3600),    # ~30 m, James City County and the shipyard
     'shipyard':  (36.965, 37.015, -76.475, -76.410, 10800),  # ~10 m
+    'outer_banks': (35.80, 36.60, -76.60, -75.20, 1600),  # ~65 m, Duck and the sounds, up to the state line
+    'duck':      (36.130, 36.240, -75.790, -75.725, 10800),  # ~10 m, the town of Duck
 }
 
 # the far side: heights from the Copernicus DEM, radar from 2010 to 2015. Over 11 of the 8000 m summits its highest
@@ -374,7 +376,7 @@ def cached(key, fn):
 
 STATES = (36.3, 39.6, -83.9, -75.0)
 CORR = LAYERS['corridor'][:4]
-LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40)]
+LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40), LAYERS['duck'][:4]]
 WHOLE = {64, 95, 395, 664, 295, 495, 195}                          # interstates whose lanes are looked up, and those of whatever joins them
 
 def numbers(r, net): return {int(x['ref']) for x in r['routes'] or [] if x.get('network') == net and (x.get('ref') or '').isdigit()}
@@ -389,7 +391,7 @@ def title(routes, names, ref=''):
     if e or (x and not i): return 'I-%d Express' % (min(e) if e else int(x[1]))
     if i: return ' / '.join('I-%d' % k for k in sorted(i))
     rt = sorted([x for x in routes if x.get('ref')], key=lambda x: {'US:US': 1}.get(x.get('network') or '', 2))
-    if rt: return {'US:US': 'US ', 'US:VA': 'VA '}.get(rt[0].get('network') or '', '') + rt[0]['ref']
+    if rt: return {'US:US': 'US ', 'US:VA': 'VA ', 'US:NC': 'NC '}.get(rt[0].get('network') or '', '') + rt[0]['ref']
     return nm
 
 def way_ids(r): return [(int(x['record_id'][1:].split('@')[0]), x['between']) for x in r['sources'] or [] if (x.get('record_id') or '')[:1] == 'w']
@@ -489,7 +491,7 @@ def lines():
     Such a line runs the way the traffic does and is one carriageway; the others are the whole road."""
     import shapely, shapely.wkb, pyarrow.compute as pc
     from shapely.geometry import shape, box
-    want = [(STATES, ['motorway', 'trunk']), (CORR, ['primary', 'secondary'])] + [(b, ['tertiary', 'residential', 'unclassified', 'living_street']) for b in LOCAL]
+    want = [(STATES, ['motorway', 'trunk']), (CORR, ['primary', 'secondary']), (LAYERS['outer_banks'][:4], ['trunk', 'primary', 'secondary'])] + [(b, ['tertiary', 'residential', 'unclassified', 'living_street']) for b in LOCAL]
     got, seen, groups = [], set(), {}
     for w in want:
         rs = cached(('roads', w), lambda: overture('transportation', 'segment', w[0], ['id', 'class', 'subclass', 'names', 'routes', 'road_flags', 'sources', 'geometry'], (pc.field('subtype') == 'road') & pc.field('class').isin(w[1])))
@@ -547,7 +549,7 @@ def lines():
 
 # ---------------------------------------------------------------- buildings: data/blocks.pwb
 BLOCKS = [(36.970, 37.010, -76.465, -76.415), (37.255, 37.290, -76.725, -76.680), (37.200, 37.235, -76.795, -76.755),
-          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420)]
+          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420), LAYERS['duck'][:4]]
 
 def buildings():
     import shapely.wkb
