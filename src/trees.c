@@ -42,12 +42,13 @@ static double band(double la) { return 111320 * fmax(cos((floor(la * 2) + .5) / 
 /* the tree of lattice point i, j, if there is one. seg: n stretches of road about clat, clon, as ground_lines gives them */
 static int tree_at(int64_t i, int64_t j, double kx, Tree *t, const float *seg, int n, double clat, double clon)
 {
-  static const float CHANCE[NCOVER] = { [C_TREE] = .94f, [C_SHRUB] = .10f, [C_GRASS] = .02f, [C_CROP] = .004f, [C_BUILT] = .10f, [C_WET] = .02f, [C_MANGROVE] = .9f }; int k, c; double x, y; float q = h2(i, j, 1), big;
+  static const float CHANCE[NCOVER] = { [C_TREE] = .94f, [C_SHRUB] = .80f, [C_GRASS] = .02f, [C_CROP] = .004f, [C_BUILT] = .10f, [C_WET] = .02f, [C_MANGROVE] = .9f }; int k, c; double x, y; float q = h2(i, j, 1), big;
   if (q > .94f) return 0;
   t->lon = (i + .5 + (h2(i, j, 2) - .5) * .8) * GAP / kx; t->lat = (j + .5 + (h2(i, j, 3) - .5) * .8) * GAP / 111000; c = cover_at(t->lat, t->lon, 1); if (c < 0 || c >= NCOVER || q > CHANCE[c]) return 0;
   if (fabs(t->lat) > 66 || near_block(t->lat, t->lon, 3.5) || (c != C_MANGROVE && water_at(t->lat, t->lon, 1) > .45)) return 0;
   x = (t->lon - clon) * m_per_lon(clat); y = (t->lat - clat) * m_per_lat(clat);
   for (k = 0; k < n; k++) { const float *s = seg + 12 * k; double w = fmax(s[6], s[7]) + (s[8] == 6 ? -4 : s[8] == 7 || s[8] == 8 ? -100 : 3.2); if (w > 0 && seg_d2(x, y, s[0], s[1], s[2], s[3]) < w * w) return 0; }
+  if (c == C_SHRUB && h2(i, j, 9) > .03f) { t->kind = 6; t->h = 1.1f + 2.6f * h2(i >> 2, j >> 2, 10) * h2(i, j, 7) + .7f * h2(i, j, 11); t->r = 1.4f * t->h; t->turn = 2 * PI * h2(i, j, 8); return 1; }      /* a thicket, with a tree here and there */
   big = c == C_TREE || c == C_MANGROVE ? 1 : .72f; t->kind = (c == C_TREE ? h2(i >> 3, j >> 3, 5) * .6f + h2(i, j, 5) * .4f : h2(i, j, 5) * .9f) > .55f ? 3 + (int)(h2(i, j, 6) * 2.999f) : (int)(h2(i, j, 6) * 2.999f);      /* pines keep together */
   t->h = big * (t->kind > 2 ? 15 + 9 * h2(i, j, 7) : 11 + 9 * h2(i, j, 7)); t->r = t->h * (t->kind > 2 ? .17f : .30f); t->turn = 2 * PI * h2(i, j, 8); return 1;
 }
@@ -90,10 +91,16 @@ static void leaf(V3 c, V3 outw, double r, int *s)                            /* 
   V3 n = vnorm(vadd(outw, vmul(v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .3), 1.5))), u = vnorm(vcross(n, fabs(n.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))), w = vcross(n, u); double a = 2 * PI * rnd(s), k = .6 + .5 * rnd(s); V3 e = vadd(vmul(u, cos(a)), vmul(w, sin(a))), f = vcross(n, e), p = vmad(c, e, r), q = vmad(vmad(c, f, r * k), n, r * .25), z = vmad(c, e, -r), y = vmad(vmad(c, f, -r * k), n, r * .25);
   out(p, q, z, 1); out(p, z, y, 1);
 }
-int tree_mesh(int kind, float (**v)[3], uint32_t **info)                     /* 0 1 2 broad, 3 4 5 pine; returns how many triangles */
+int tree_mesh(int kind, float (**v)[3], uint32_t **info)                     /* 0 1 2 broad, 3 4 5 pine, 6 a few bushes together; returns how many triangles */
 {
   int s = 100 + kind * 1000, i, j, k; tn = 0;
-  if (kind < 3) {
+  if (kind == 6) {
+    static const float B[7][4] = { { 0, 0, .52f, 1 }, { .75f, .25f, .46f, .78f }, { -.55f, .62f, .44f, .84f }, { -.72f, -.42f, .48f, .68f }, { .28f, -.78f, .42f, .74f }, { 1.12f, -.42f, .30f, .48f }, { -.15f, 1.18f, .30f, .45f } };
+    for (i = 0; i < 7; i++) {
+      double r = B[i][2], top = B[i][3]; limb(v3(B[i][0], B[i][1], -.1), v3(B[i][0] + .05, B[i][1], top * .6), .02, .008, 4);
+      for (j = 0; j < 60 + 260 * r; j++) { double u = rnd(&s), g = 2 * PI * rnd(&s), m = sqrt(1 - u * u), q = .78 + .3 * rnd(&s); V3 o = v3(m * cos(g), m * sin(g), u); leaf(v3(B[i][0] + o.x * r * q, B[i][1] + o.y * r * q, -.06 + o.z * top * q), o, .036 + .026 * rnd(&s), &s); }
+    }
+  } else  if (kind < 3) {
     int lobes = 9; double w = .27 + .02 * kind; limb(v3(0, 0, -.02), v3(.01, 0, .42), .022, .012, 7);
     for (i = 0; i < lobes; i++) {
       double a = 2.4 * i + rnd(&s), z = i == 0 ? .78 : .42 + .30 * rnd(&s), q = i == 0 ? 0 : w * (.45 + .25 * rnd(&s)), r = i == 0 ? .20 : .13 + .07 * rnd(&s); V3 c = v3(q * cos(a), q * sin(a), z); if (i) limb(v3(.005, 0, .22 + .15 * rnd(&s)), vmul(c, .98), .010, .004, 5);

@@ -489,7 +489,7 @@ static void find_objects(void)
 /* ------------------------------------------------------------------ trees: a few kinds, stood all over */
 typedef struct { int ix, iy, used, n, seen, live; V3 mid; float (*m)[13]; Tree *t; } Wood;    /* m: 3 x 4 for each, from the middle; then what it is */
 #define NWOOD 4096
-static Wood *wood[NWOOD]; static Wood *woods[MAXSLOT], *grow[MAXSLOT]; static int nwoods, ngrow, nwood; static Mesh kinds[6]; static Mem m_kinds; static int wood_ents;
+static Wood *wood[NWOOD]; static Wood *woods[MAXSLOT], *grow[MAXSLOT]; static int nwoods, ngrow, nwood; static Mesh kinds[7]; static Mem m_kinds; static int wood_ents;
 static void grow_job(int k, int th)
 {
   Wood *w = grow[k]; double d = 45. / ldexp(1, TREELEV), la = -90 + w->iy * d, lo = -180 + w->ix * d; int i, j; (void)th;
@@ -507,7 +507,7 @@ static void find_woods(void)
 {
   int i, k, n, again = wood_ents != ents_version; Wood *w; nwoods = ngrow = 0; if (!VAR(V_TREES)) return;
   if (!kinds[0].ntri) {
-    GCell g[6]; trees_start(); for (k = 0; k < 6; k++) { Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
+    GCell g[7]; trees_start(); for (k = 0; k < 7; k++) { Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
       g[k].verts = MEM_AT(s->m); g[k].tris = g[k].verts + nv + ((z.accelerationStructureSize + 255) & ~(VkDeviceSize)255); send(MEM_BUF(s->m), s->m.off, v, n * 36); send(MEM_BUF(s->m), s->m.off + (g[k].tris - g[k].verts), t, n * 4); tri_geo(&j, g[k].verts, 3 * n, 0, n); s->addr = tree_new(&j, &z, MEM_BUF(s->m), s->m.off + nv, &s->as); } put(&m_kinds, g, sizeof g); }
   if (nwood > NWOOD / 2) {                                                   /* those not seen for longest go. The others stay: to grow them all again in one frame is a hitch */
     static Wood *keep[NWOOD]; int age[2] = { 600, 2 }, m = 0; for (k = 0; k < 2; k++) { for (m = i = 0; i < NWOOD; i++) m += wood[i] && frame - wood[i]->seen <= age[k]; if (m < NWOOD / 3) break; }
