@@ -235,13 +235,13 @@ void pointer_draw(uint32_t *px, int w, int h)
 }
 void hud_draw(uint32_t *px, int w, int h, int samples)
 {
-  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96], top[3][256]; int rec, H; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
+  Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96], top[3][256], run[96] = ""; int rec, H; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
   int s1 = k > 1 ? k - 1 : 1, B = 14 * k, wide; double sc, want, len, best = 0; int down, base = 0; L *= s1; nused = 0;      /* down: in a narrow window what is on the right goes under what is on the left */
   { static const char *const D[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }, *const M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }; time_t t = time(NULL); struct tm tm; int r = run_secs(), n; localtime_r(&t, &tm);
     snprintf(top[0], sizeof top[0], "%d:%02d:%02d %s  %s, %s %d", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, tm.tm_sec, tm.tm_hour < 12 ? "AM" : "PM", D[tm.tm_wday], M[tm.tm_mon], tm.tm_mday);
     where_text(top[1], sizeof top[1]); snprintf(top[2], sizeof top[2], "running %d:%02d:%02d", r / 3600, r / 60 % 60, r % 60);
     for (i = 0, wide = 0; i < 3; i++) { n = strlen(top[i]); if (n > (w - 20) / (8 * k)) top[i][(w - 20) / (8 * k)] = 0; wide = fmax(wide, txw(top[i], k)); }
-    if ((rec = runs_say(b, sizeof b)) && !shooting) wide = fmax(wide, txw(top[2], k) + 24 * k + txw(b, k)); }
+    if ((rec = runs_say(run, sizeof run)) && !shooting) wide = fmax(wide, txw(top[2], k) + 24 * k + txw(run, k)); }
   down = w < wide + 40 + 30 * 8 * s1 ? 3 * L : 0; H = 3 * B + 4 * k; room(0, 0, wide + 20, H + 3 * L + 12 + down); room(w - 30 * 8 * s1, 0, 30 * 8 * s1, 3 * L + 12); room(0, h - 4 * L, w * .5, 4 * L);
   draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
   if (sel >= 0) draw_sel(&f);
@@ -256,7 +256,7 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
     snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + (down ? H + down : 0) + 2 * L, a, s1, 0xf4f7f8, 1); }
 
   for (i = 0; i < 3; i++) txt(&f, 10, 8 + i * B, top[i], k, i == 1 ? 0xffe08a : 0xffffff, 1);
-  if (rec && !shooting) { int x = 10 + txw(top[2], k) + 14 * k; if (rec == 1) rect(&f, x, 8 + 2 * B + 2 * k, 8 * k, 8 * k, 0xe03030, 256); txt(&f, x + (rec == 1) * 13 * k, 8 + 2 * B, b, k, rec == 1 ? 0xffffff : 0xffe08a, 1); }
+  if (rec && !shooting) { int x = 10 + txw(top[2], k) + 14 * k; if (rec == 1) rect(&f, x, 8 + 2 * B + 2 * k, 8 * k, 8 * k, 0xe03030, 256); txt(&f, x + (rec == 1) * 13 * k, 8 + 2 * B, run, k, rec == 1 ? 0xffffff : 0xffe08a, 1); }
 
   /* the scale: a round length at the middle of the view, in metres and in feet */
   sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
