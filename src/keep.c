@@ -103,8 +103,7 @@ static Base *base_at(const char *name, const char *path)
 
 void keep_open(const char *name)
 {
-  char *full = realpath(name, NULL), p[1200]; int n; char *t;
-  if (!full) { snprintf(p, sizeof p, "%s/%s", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".", name); full = realpath(p, NULL); }
+  char p[1200], *full = cmd_find(name, p, sizeof p) ? realpath(p, NULL) : NULL; int n; char *t;
   base = NULL; due = 0; aside = 0; if (!full) return;
   base = base_at(name, full); free(full); drop(&base->lost, &base->nlost); snapshot(base); free(base->last); base->last = NULL;
   beside(base, "placed.cfg", p, sizeof p);

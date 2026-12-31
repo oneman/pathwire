@@ -124,11 +124,12 @@ static void rt_loop(int trace)
 {
   double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev;
   while (!quit && !xcb_connection_has_error(xc) && !rt_lost()) {
-    int moved; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
+    double keys, wrote; int moved; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
-    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
+    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); keys = now(); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
     if (!moved && !(dirty & 2) && n >= most) { rest(30); continue; }
     if (moved || n < most || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
+    wrote = now();
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
       slow = rt_ms > 14.5 ? slow + 1 : 0; quick = less && rt_ms * rt_less_cost(less, less - 1) < 14 ? quick + 1 : 0;
@@ -136,50 +137,15 @@ static void rt_loop(int trace)
       if (quick > patience) { less--; quick = slow = 0; sharper = t; }
     } else if (n < most) { dirty &= ~2; n = rt_still(win_w, win_h, 1); }
     else { dirty &= ~2; rt_again(win_w, win_h); }
-    if (trace) fprintf(stderr, "%.1f ms, %.1f on the card, %.1f here, %.0f%% of the width, %d new, %d patches, %d\n", (now() - t) * 1e3, rt_ms, rt_cpu_ms, rt_scale * 100, pending, render_patches, n);
+    if (trace) fprintf(stderr, "%.1f ms, %.1f on the card, %.1f here, %.0f%% of the width, %d new, %d patches, %d; moving %.1f, writing %.1f, %s\n", (now() - t) * 1e3, rt_ms, rt_cpu_ms, rt_scale * 100, pending, render_patches, n, (keys - t) * 1e3, (wrote - keys) * 1e3, rt_note);
   }
 }
 
-static void usage(void)
+/* the loop when the processor draws. till: only until the graphics card is ready */
+static void soft_loop(int trace, int till)
 {
-  puts("pathwire [WORLD.cfg] [--size WxH] [--threads N] [--exec \"COMMANDS\"]... [--shot FILE.png [WxH]]\n"
-       "  --exec   run commands after the world has loaded (; between them)\n"
-       "  --shot   write a picture and leave; needs no display\n"
-       "  --batch  run the commands and leave\n"
-       "  --soft   draw on the processor, not by ray tracing on the graphics card\n"
-       "  --rt     ray trace with whatever Vulkan has, even if that is only the processor");
-}
-
-int main(int argc, char **argv)
-{
-  const char *world = "world/virginia.cfg", *ex[64], *shot = NULL, *shotsize = NULL; int nex = 0, i, th = sysconf(_SC_NPROCESSORS_ONLN), n = 0, batch = 0, rt = 0, q = 2, pending = 0, fresh = 1, slow = 0, quick = 0, trace = !!getenv("PW_TRACE"); double last, still = 0, drawn = 0, sharper = -9; int patience = 30; char p[1100];
-  if (!getenv("PATHWIRE")) { ssize_t k = readlink("/proc/self/exe", p, 1000); char *s; if (k > 0) { p[k] = 0; if ((s = strrchr(p, '/'))) { *s = 0; setenv("PATHWIRE", p, 1); } } }
-  for (i = 1; i < argc; i++) {
-    if (!strcmp(argv[i], "--size") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) { usage(); return 2; } }
-    else if (!strcmp(argv[i], "--threads") && i + 1 < argc) th = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--exec") && i + 1 < argc && nex < 64) ex[nex++] = argv[++i];
-    else if (!strcmp(argv[i], "--shot") && i + 1 < argc) { shot = argv[++i]; if (i + 1 < argc && strchr("123456789", argv[i + 1][0]) && strchr(argv[i + 1], 'x')) shotsize = argv[++i]; }
-    else if (!strcmp(argv[i], "--batch")) batch = 1;
-    else if (!strcmp(argv[i], "--soft")) rt = -1;
-    else if (!strcmp(argv[i], "--rt")) rt = 1;
-    else if (argv[i][0] == '-') { usage(); return strcmp(argv[i], "--help") && strcmp(argv[i], "-h") ? 2 : 0; }
-    else world = argv[i];
-  }
-  geo_start(); render_start(th);
-  snprintf(p, sizeof p, "%s/data", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".");
-  if (!data_load(p)) fprintf(stderr, "pathwire: no map data in %s, so the earth is bare\n", p);
-  keeping = !shot && !batch; cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
-  if ((shot && rt >= 0) || (batch && rt > 0)) rt_start(NULL, 0, rt);
-  for (i = 0; i < nex; i++) cmd(ex[i]);
-  if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); rt_stop(); return 0; }
-  if (batch) { rt_stop(); return 0; }
-  if (!open_window()) return 1;
-  if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
-  if (VAR(V_SOUND) > 0) sound_start();
-  signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
-  con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
-  hid_start(&RAW); cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ if (!i) sound_stop(); rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
-  for (last = now(); !quit; ) {
+  int n = 0, q = 2, pending = 0, fresh = 1, slow = 0, quick = 0, patience = 30; double last, still = 0, drawn = 0, sharper = -9;
+  for (last = now(); !quit && !(till && rt_ready(0)); ) {
     xcb_generic_event_t *ev; double t = now(), dt; int show = 0;
     raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (xcb_connection_has_error(xc)) break;
@@ -206,6 +172,55 @@ int main(int argc, char **argv)
     present();
     if (trace) fprintf(stderr, "%.1f ms, %.1f drawing, %.1f of it pixels, sharpness -%d, %d new, %d patches, %d\n", (now() - t) * 1e3, render_ms, render_shade_ms, q, pending, render_patches, n);
   }
+}
+
+static void usage(void)
+{
+  puts("pathwire [WORLD.cfg] [--size WxH] [--threads N] [--exec \"COMMANDS\"]... [--shot FILE.png [WxH]]\n"
+       "  --exec   run commands after the world has loaded (; between them)\n"
+       "  --shot   write a picture and leave; needs no display\n"
+       "  --batch  run the commands and leave\n"
+       "  --soft   draw on the processor, not by ray tracing on the graphics card\n"
+       "  --rt     ray trace with whatever Vulkan has, even if that is only the processor");
+}
+
+int main(int argc, char **argv)
+{
+  const char *world = "world/virginia.cfg", *ex[64], *shot = NULL, *shotsize = NULL; int nex = 0, i, th = sysconf(_SC_NPROCESSORS_ONLN), batch = 0, rt = 0, card, trace = !!getenv("PW_TRACE"); char p[1100];
+  if (!getenv("PATHWIRE")) { ssize_t k = readlink("/proc/self/exe", p, 1000); char *s; if (k > 0) { p[k] = 0; if ((s = strrchr(p, '/'))) { *s = 0; setenv("PATHWIRE", p, 1); } } }
+  for (i = 1; i < argc; i++) {
+    if (!strcmp(argv[i], "--size") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) { usage(); return 2; } }
+    else if (!strcmp(argv[i], "--threads") && i + 1 < argc) th = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--exec") && i + 1 < argc && nex < 64) ex[nex++] = argv[++i];
+    else if (!strcmp(argv[i], "--shot") && i + 1 < argc) { shot = argv[++i]; if (i + 1 < argc && strchr("123456789", argv[i + 1][0]) && strchr(argv[i + 1], 'x')) shotsize = argv[++i]; }
+    else if (!strcmp(argv[i], "--batch")) batch = 1;
+    else if (!strcmp(argv[i], "--soft")) rt = -1;
+    else if (!strcmp(argv[i], "--rt")) rt = 1;
+    else if (argv[i][0] == '-') { usage(); return strcmp(argv[i], "--help") && strcmp(argv[i], "-h") ? 2 : 0; }
+    else world = argv[i];
+  }
+  geo_start(); render_start(th);
+  snprintf(p, sizeof p, "%s/data", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".");
+  if (!data_load(p)) fprintf(stderr, "pathwire: no map data in %s, so the earth is bare\n", p);
+  keeping = !shot && !batch; cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);
+  if ((shot && rt >= 0) || (batch && rt > 0)) { if (rt_start(NULL, 0, rt)) rt_ready(1); }
+  for (i = 0; i < nex; i++) cmd(ex[i]);
+  if (shot) { cmdf("shot %s %s", shot, shotsize ? shotsize : ""); rt_stop(); return 0; }
+  if (batch) { rt_stop(); return 0; }
+  if (!open_window()) return 1;
+  card = rt >= 0 && rt_start(xc, win, rt);
+  if (VAR(V_SOUND) > 0) sound_start();
+  signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
+  con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
+  hid_start(&RAW); cmd_live(); new_w = win_w; new_h = win_h;
+  if (card) {
+    double t = now(); while (!(i = rt_ready(0)) && now() - t < .25) usleep(2000);          /* it is nearly always ready at once */
+    if (!i) { con_print("the graphics card is being got ready, which takes a few seconds the first time; the processor draws until then"); soft_loop(trace, 1); i = quit ? 0 : rt_ready(1); }
+    if (i > 0) { con_print("ray tracing on %s", rt_name); dirty |= 1; rt_loop(trace); i = !rt_lost(); }
+    if (quit || i > 0) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); sound_stop(); rt_stop(); xcb_disconnect(xc); return 0; }      /* gone at once; the driver can take a few seconds to finish */
+    con_print("the graphics card gave up, so the processor draws from here"); rt_stop(); dirty |= 1; new_w = win_w; new_h = win_h;
+  }
+  soft_loop(trace, 0);
   keep_now(0); sound_stop(); xcb_disconnect(xc);
   return 0;
 }

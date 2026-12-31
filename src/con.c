@@ -203,11 +203,18 @@ static void draw_sel(Fb *f)
   for (i = 0; i < 8; i++) for (k = 1; k < 8; k <<= 1) if (!(i & k) && ok[i] && ok[i | k]) line2(f, x[i], y[i], x[i | k], y[i | k], 0xffe08a, 150, 1);
 }
 
+/* a line at the lower right. One too long for the room beside the scale is cut into lines, and goes above the scale if even that is too narrow */
+static void foot(Fb *f, const char *t, int k, int y, int L, uint32_t c, int from)
+{
+  int room_ = (f->w - 10 - from) / (8 * k), n = strlen(t), cut[8], m = 0, at = 0, i; if (n > room_ && room_ < 24) { room_ = (f->w - 20) / (8 * k); y = f->h - 5 * L - 12; } if (room_ < 8) return;
+  while (at < n && m < 7) { int e = at + room_; if (e >= n) e = n; else { while (e > at && t[e] != ' ') e--; if (e == at) e = at + room_; } cut[m++] = e; at = e + (t[e] == ' '); }
+  for (at = i = 0; i < m; i++) { char b[512]; snprintf(b, sizeof b, "%.*s", cut[i] - at, t + at); txt(f, f->w - 10 - txw(b, k), y - (m - 1 - i) * L, b, k, c, 1); at = cut[i] + (t[cut[i]] == ' '); }
+}
 void hud_draw(uint32_t *px, int w, int h, int samples)
 {
   Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96]; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
-  int s1 = k > 1 ? k - 1 : 1; double sc, want, len, best = 0; L *= s1; nused = 0;
-  room(0, 0, w, 3 * L + 12); room(0, h - 4 * L, w * .5, 4 * L);
+  int s1 = k > 1 ? k - 1 : 1; double sc, want, len, best = 0; int down, base = 0; L *= s1; nused = 0;      /* down: in a narrow window what is on the right goes under what is on the left */
+  down = w < 54 * 8 * s1 ? 3 * L : 0; room(0, 0, w, 3 * L + 12 + down); room(0, h - 4 * L, w * .5, 4 * L);
   draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
   if (sel >= 0) draw_sel(&f);
 
@@ -216,9 +223,9 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
   len_text(view.eyealt - view.ground, b, sizeof b); snprintf(a, sizeof a, "eye    %s up", b); txt(&f, 10, 8 + 2 * L, a, s1, 0xf4f7f8, 1);
   { static const char *const P[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }; int z = eastern(world_time); time_t t = (time_t)world_time - z * 3600; struct tm tm; gmtime_r(&t, &tm);
     if (sun_fixed) snprintf(a, sizeof a, "sun set by hand"); else strftime(a, sizeof a, z == 4 ? "%Y-%m-%d %H:%M EDT" : "%Y-%m-%d %H:%M EST", &tm);
-    txt(&f, w - 10 - txw(a, s1), 8, a, s1, 0xf4f7f8, 1);
-    snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, w - 10 - txw(a, s1), 8 + L, a, s1, 0xf4f7f8, 1);
-    snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, w - 10 - txw(a, s1), 8 + 2 * L, a, s1, 0xf4f7f8, 1); }
+    txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down, a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + L, a, s1, 0xf4f7f8, 1);
+    snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + 2 * L, a, s1, 0xf4f7f8, 1); }
 
   /* the scale: a round length at the middle of the view, in metres and in feet */
   sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
@@ -232,11 +239,11 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
       else if (u == 1) { e = in >= 6 ? 6 : in >= 3 ? 3 : 1; len = e * .0254; snprintf(c, sizeof c, "%.0f in", e); }
       else { m = in / u; e = pow(10, floor(log10(m))); m /= e; len = e * (m >= 5 ? 5 : m >= 2 ? 2 : 1); snprintf(c, sizeof c, "%.0f %s", len, u == 12 ? "ft" : "mi"); len *= u * .0254; }
     }
-    { int n = len / sc; rect(&f, 11, y + 2, n, 2 * s1, 0x101418, 150); rect(&f, 10, y, n, 2 * s1, 0xf4f7f8, 256); rect(&f, 10, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); rect(&f, 9 + n, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); txt(&f, 20 + n, y - 8 * s1, c, s1, 0xf4f7f8, 1); }
+    { int n = len / sc; base = fmax(base, 20 + n + txw(c, s1)); rect(&f, 11, y + 2, n, 2 * s1, 0x101418, 150); rect(&f, 10, y, n, 2 * s1, 0xf4f7f8, 256); rect(&f, 10, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); rect(&f, 9 + n, y - 4 * s1, s1 + 1, 5 * s1, 0xf4f7f8, 256); txt(&f, 20 + n, y - 8 * s1, c, s1, 0xf4f7f8, 1); }
   }
   (void)best;
-  if (sel >= 0) { const Ent *e = &ents[sel]; snprintf(a, sizeof a, "%s  %s", e->name, *defs[e->def].about ? defs[e->def].about : defs[e->def].name); txt(&f, w - 10 - txw(a, s1), h - 12 - L, a, s1, 0xffe08a, 1); }
-  else if (!con_open && nline && !shooting) txt(&f, w - 10 - txw(text_[(nline - 1) % NLINE], 1), h - 18, text_[(nline - 1) % NLINE], 1, 0xc8d2d6, 1);
+  if (sel >= 0) { const Ent *e = &ents[sel]; snprintf(a, sizeof a, "%s  %s", e->name, *defs[e->def].about ? defs[e->def].about : defs[e->def].name); foot(&f, a, s1, h - 12 - L, L, 0xffe08a, base + 24); }
+  else if (!con_open && nline && !shooting) foot(&f, text_[(nline - 1) % NLINE], 1, h - 18, 13, 0xc8d2d6, base + 24);
 }
 
 void con_draw(uint32_t *px, int w, int h)

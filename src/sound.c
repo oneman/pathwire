@@ -139,7 +139,7 @@ void sound_say(void) { int k; for (k = 0; k < KINDS; k++) if (sound_db[k] > 5) c
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #pragma GCC diagnostic pop
-static struct pw_thread_loop *loop; static struct pw_stream *stream; static _Atomic int state;
+static struct pw_thread_loop *loop; static int asked; static struct pw_stream *stream; static _Atomic int state;
 static void on_process(void *data)
 {
   struct pw_buffer *b = pw_stream_dequeue_buffer(stream); struct spa_data *d; uint32_t n; (void)data; if (!b) return;
@@ -154,6 +154,7 @@ int sound_start(void)
   uint8_t pod[1024]; struct spa_pod_builder bl = SPA_POD_BUILDER_INIT(pod, sizeof pod); const struct spa_pod *p[1];
   struct spa_audio_info_raw info = { .format = SPA_AUDIO_FORMAT_F32, .rate = RATE, .channels = 2, .position = { SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR } };
   if (loop) return 1;
+  asked = 1;
   pw_init(NULL, NULL); if (!(loop = pw_thread_loop_new("pathwire-sound", NULL))) return 0;
   stream = pw_stream_new_simple(pw_thread_loop_get_loop(loop), "pathwire", pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Game", NULL), &EV, NULL);
   p[0] = spa_format_audio_raw_build(&bl, SPA_PARAM_EnumFormat, &info);
@@ -161,7 +162,7 @@ int sound_start(void)
   return 1;
 }
 void sound_stop(void) { if (!loop) return; pw_thread_loop_stop(loop); pw_stream_destroy(stream); pw_thread_loop_destroy(loop); loop = NULL; stream = NULL; pw_deinit(); }
-const char *sound_state(void) { return !loop ? "off: PipeWire does not answer" : pw_stream_state_as_string(atomic_load(&state)); }
+const char *sound_state(void) { return !loop ? asked ? "off: PipeWire does not answer" : "off" : pw_stream_state_as_string(atomic_load(&state)); }
 #else
 int sound_start(void) { return 0; }
 void sound_stop(void) { }

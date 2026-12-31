@@ -7,11 +7,12 @@
  * With no such card, or no Vulkan, rt_start says so and render.c draws everything instead.
  */
 #include "pw.h"
-int rt_on; char rt_name[256]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_lo, *over_hi;
+int rt_on; char rt_name[256], rt_note[200]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_lo, *over_hi;
 #ifndef PW_VULKAN
 int rt_start(void *x, uint32_t win, int must) { (void)x; (void)win; if (must) con_print("this pathwire was built without Vulkan"); return 0; }
 int rt_frame(int w, int h, int less, double ms, int show) { (void)w; (void)h; (void)less; (void)ms; (void)show; return 0; }
 int rt_lost(void) { return 0; }
+int rt_ready(int wait) { (void)wait; return -1; }
 double rt_less_cost(int from, int to) { (void)from; (void)to; return 1; }
 int rt_still(int w, int h, int show) { (void)w; (void)h; (void)show; return 0; }
 void rt_again(int w, int h) { (void)w; (void)h; }
@@ -84,7 +85,8 @@ static void submit(VkSemaphore wait, VkSemaphore done)
   VkPipelineStageFlags at = VK_PIPELINE_STAGE_TRANSFER_BIT; VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = !!wait, .pWaitSemaphores = &wait, .pWaitDstStageMask = &at, .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = !!done, .pSignalSemaphores = &done };
   OK(vkEndCommandBuffer(cb)); vkResetFences(dev, 1, &fr[fi].fence); recording = 0; fr[fi].busy = OK(vkQueueSubmit(queue, 1, &si, fr[fi].fence));
 }
-static void flush(void) { if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); begin(); } }
+static int waits, grew;                                                      /* in this frame: how often it had to wait for the card, and pieces of memory it asked for */
+static void flush(void) { if (recording) { waits++; submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); begin(); } }
 
 /* room on the card, handed out in pieces from big buffers */
 typedef struct { int chunk; VkDeviceSize off, size; } Mem;                   /* chunk is one more than its number, so 0 is none */
@@ -98,7 +100,7 @@ static int mem_new(Mem *m, VkDeviceSize n)
     Span *h = &chunk[c].hole[i]; m->chunk = c + 1; m->off = h->off; m->size = n; h->off += n; h->size -= n; if (!h->size) { chunk[c].n--; memmove(h, h + 1, (chunk[c].n - i) * sizeof *h); } card_used += n; return 1;
   }
   if (nchunk == COUNT(chunk) || !buf_new(&chunk[nchunk].b, n > CHUNK ? n : CHUNK, ON_CARD)) return 0;
-  c = nchunk++; chunk[c].cap = 64; chunk[c].hole = malloc(64 * sizeof(Span)); chunk[c].n = 1; chunk[c].hole[0].off = 0; chunk[c].hole[0].size = chunk[c].b.size; return mem_new(m, n);
+  grew++; c = nchunk++; chunk[c].cap = 64; chunk[c].hole = malloc(64 * sizeof(Span)); chunk[c].n = 1; chunk[c].hole[0].off = 0; chunk[c].hole[0].size = chunk[c].b.size; return mem_new(m, n);
 }
 static void mem_give(Mem *m)
 {
@@ -161,7 +163,7 @@ static uint64_t tree_new(Job *j, const VkAccelerationStructureBuildSizesInfoKHR 
 /* ------------------------------------------------------------------ the layouts world.comp reads: keep them the same */
 typedef struct { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; } GLayer;
 typedef struct { double lat0, lon0, dla, dlo; float up[4][3], mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; } GPatch;
-typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3], bz[3], color[3], ink[3]; int main_, cols, rows, text; float w; int pad; } GPart;
+typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3], bz[3], color[3], ink[3]; int main_, cols, rows, text; float w, narrow; } GPart;
 typedef struct { uint64_t verts, tris; float sc[3], color[3]; int part0, hascolor; float alt, seed; } GEnt;
 typedef struct { uint64_t verts, tris; } GCell;
 typedef struct { float at[3], e[3], n[3], u[3], h, r, base, s, s2; } GBlock;
@@ -213,7 +215,7 @@ static int send_blue(void)
 #define NTRI (2 * M * M + 8 * M)
 #define MAXSLOT 8192
 #define TREELEV 15                                                           /* from this fine on (150 m across) each tree is one of its own */
-typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g;   uint64_t open; } Patch;
+typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; int16_t (*shove)[2]; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g;   uint64_t open; } Patch;
 #define NHASH 32768
 static Patch *hash[NHASH]; static int npatch, slots[MAXSLOT], nslot, frame; static Patch *show[MAXSLOT], *todo[MAXSLOT], *want[MAXSLOT]; static int nshow, ntodo, nwant, pending; static VkAccelerationStructureBuildSizesInfoKHR patch_size;
 
@@ -238,9 +240,25 @@ static uint64_t open_of(const Patch *p)                                      /* 
     for (j = 0; j < 3; j++) { uint64_t u; memcpy(&u, &v[j], 8); h = (h ^ u ^ u >> 29) * 1099511628211ull; } }
   return h;
 }
+/* The edge of a wood is steep, and the points of the ground can be 40 m apart. So the points on both sides of an edge are moved
+   toward each other, and what would be a slope is a wall of trees. Along the rim they only move along it, as next door does */
+static double chance_(int64_t a, int64_t b, int c) { uint64_t h = (uint64_t)a * 0x9e3779b97f4a7c15ull ^ (uint64_t)b * 0xc2b2ae3d27d4eb4full ^ (uint64_t)c * 0x165667b19e3779f9ull; h = (h ^ h >> 29) * 0xbf58476d1ce4e5b9ull; return (h >> 40) / 16777216.; }
+static void shove(Patch *p, double (*top)[M + 1])
+{
+  float low[M + 1][M + 1]; int i, j, k; memset(low, 0, sizeof low); p->shove = calloc((M + 1) * (M + 1), sizeof *p->shove);
+  for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) {
+    static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; int in = top[j][i] > 0, d[2] = { 0, 0 }, rim[2] = { i == 0 || i == M, j == 0 || j == M }; double l;
+    for (k = 0; k < 4; k++) { int x = i + D[k][0], y = j + D[k][1]; if (rim[k >> 1] || x < 0 || y < 0 || x > M || y > M || (top[y][x] > 0) == in) continue; d[k >> 1] += D[k][0] + D[k][1]; }
+    if ((l = hypot(d[0], d[1])) > 0) {
+      int64_t a = llround((p->lat0 + p->dla * j / M) * 1e6), b = llround((p->lon0 + p->dlo * i / M) * 1e6); double far = .22 + .22 * chance_(a, b, 21); if (in) low[j][i] = .62 + .3 * chance_(a, b, 22);      /* ragged, and lower at the edge */
+      for (k = 0; k < 2; k++) p->shove[j * (M + 1) + i][k] = 65534 * far * d[k] / l;
+    }
+  }
+  for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (low[j][i]) top[j][i] *= low[j][i];
+}
 static void patch_build(Patch *p)
 {
-  int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
+  int any = 0; double top[M + 1][M + 1]; int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
   p->nseg = g->nseg = ground_lines(p->lat0, p->lon0, p->dla, p->dlo, &p->seg, &p->cell); g->roof = VAR(V_TREES) && p->lev < TREELEV;
   if (g->roof) {
     clearings(p->seg, p->nseg, p->mx, p->my, M, clear); p->open = open_of(p);
@@ -249,10 +267,18 @@ static void patch_build(Patch *p)
       for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (hypot((j / (double)M - y) * p->my, (i / (double)M - x) * p->mx) < r) clear[j * (M + 1) + i] = 1;
     }
   }
-  p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
+  memset(top, 0, sizeof top); p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
+  if (g->roof && res < 160) {                                                /* the tops of the trees */
+    for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (!clear[j * (M + 1) + i] && (top[j][i] = canopy(p->lat0 + p->dla * j / M, p->lon0 + p->dlo * i / M, res)) > 0) any = 1;
+    if (any) shove(p, top);
+  }
   for (j = 0; j <= M; j++) {
-    double la = p->lat0 + p->dla * j / M, s = sin(la * RAD), c = cos(la * RAD), n = WGS_A / sqrt(1 - WGS_E2 * s * s);
-    for (i = 0; i <= M; i++) { double lo = p->lon0 + p->dlo * i / M, h = ground(la, lo, res) + (g->roof && !clear[j * (M + 1) + i] ? canopy(la, lo, res) : 0); V3 q = vsub(v3((n + h) * c * cl[i], (n + h) * c * sl[i], (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001); }
+    double la0 = p->lat0 + p->dla * j / M, s0 = sin(la0 * RAD), c0 = cos(la0 * RAD), n0 = WGS_A / sqrt(1 - WGS_E2 * s0 * s0);
+    for (i = 0; i <= M; i++) {
+      const int16_t *q_ = p->shove ? p->shove[j * (M + 1) + i] : NULL; double la = la0, lo = p->lon0 + p->dlo * i / M, s = s0, c = c0, n = n0, cx = cl[i], sx = sl[i], h; V3 q;
+      if (q_ && (q_[0] || q_[1])) { lo += p->dlo / M * q_[0] / 65534; la += p->dla / M * q_[1] / 65534; s = sin(la * RAD); c = cos(la * RAD); n = WGS_A / sqrt(1 - WGS_E2 * s * s); cx = cos(lo * RAD); sx = sin(lo * RAD); }
+      h = ground(la, lo, res) + top[j][i]; q = vsub(v3((n + h) * c * cx, (n + h) * c * sx, (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001);
+    }
   }
   p->skirt = fmin((hhi - hlo) * .15 + p->my * .001, p->my * .2); if (g->roof) p->skirt = fmax(p->skirt, 28 * clampd((160 - res) / 80, 0, 1)); up = enu_at(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2).u; d = vmul(up, -p->skirt); p->rmax += p->skirt;
   for (i = 0; i < 4 * M; i++) { int e = i / M, x = i % M, at = e == 0 ? x : e == 1 ? x * (M + 1) + M : e == 2 ? M * (M + 1) + M - x : (M - x) * (M + 1); float *f = p->v[(M + 1) * (M + 1) + i]; const float *q = p->v[at]; f[0] = q[0] + d.x; f[1] = q[1] + d.y; f[2] = q[2] + d.z; }
@@ -271,14 +297,15 @@ static void build_job(int k, int t) { (void)t; patch_build(todo[k]); }
 static void patch_send(Patch *p)                                             /* to the card, once built */
 {
   if (p->sent) return;
-  VkDeviceSize nv = (NV * 12 + 255) & ~255, na = (patch_size.accelerationStructureSize + 255) & ~(VkDeviceSize)255, ns = p->nseg * 48, nc = p->nseg ? (401 + p->cell[400]) * 4 : 0; Job j;
+  VkDeviceSize nv = (NV * 12 + (p->shove ? (M + 1) * (M + 1) * 4 : 0) + 255) & ~255, na = (patch_size.accelerationStructureSize + 255) & ~(VkDeviceSize)255, ns = p->nseg * 48, nc = p->nseg ? (401 + p->cell[400]) * 4 : 0; Job j;
   if (!mem_new(&p->m, nv + na + ns + nc + 16)) return;
   send(MEM_BUF(p->m), p->m.off, p->v, NV * 12); p->g.verts = MEM_AT(p->m);
+  if (p->shove) { send(MEM_BUF(p->m), p->m.off + NV * 12, p->shove, (M + 1) * (M + 1) * 4); p->g.roof = 2; free(p->shove); p->shove = NULL; }
   if (p->nseg) { VkDeviceSize a = p->m.off + nv + na; send(MEM_BUF(p->m), a, p->seg, ns); send(MEM_BUF(p->m), a + ns, p->cell, nc); p->g.seg = MEM_AT(p->m) + nv + na; p->g.cell = p->g.seg + ns; free(p->seg); free(p->cell); p->seg = NULL; p->cell = NULL; }
   send(MEM_BUF(m_patches), m_patches.off + (VkDeviceSize)p->slot * sizeof(GPatch), &p->g, sizeof p->g);
   tri_geo(&j, MEM_AT(p->m), NV, MEM_AT(m_index), NTRI); p->addr = tree_new(&j, &patch_size, MEM_BUF(p->m), p->m.off + nv, &p->as); p->sent = 1;
 }
-static void patch_free(Patch *p) { later(&p->m, &p->as); slots[nslot++] = p->slot; free(p->v); free(p->seg); free(p->cell); free(p); }
+static void patch_free(Patch *p) { later(&p->m, &p->as); slots[nslot++] = p->slot; free(p->v); free(p->shove); free(p->seg); free(p->cell); free(p); }
 static unsigned spot_of(int lev, int ix, int iy) { return (lev * 73856093u ^ ix * 19349663u ^ iy * 83492791u) % NHASH; }
 static Patch *patch_get(int lev, int ix, int iy)
 {
@@ -437,7 +464,7 @@ static void part_record(const Def *d, const Part *p, const Ent *e)
   GPart *g; if (ngpart == cgpart) gpart = realloc(gpart, (cgpart = cgpart ? 2 * cgpart : 256) * sizeof *gpart); g = &gpart[ngpart++]; memset(g, 0, sizeof *g);
   g->kind = p->kind; g->mat = p->mat; g->rule = p->rule; g->axis = p->axis; g->p[0] = p->p[0]; g->p[1] = p->p[1]; g->p[2] = p->p[2]; g->s[0] = p->s[0]; g->s[1] = p->s[1]; g->s[2] = p->s[2]; g->t[0] = p->t[0]; g->t[1] = p->t[1];
   f3(g->bx, p->bx); f3(g->by, p->by); f3(g->bz, p->bz); lin3(g->color, p->color); lin3(g->ink, p->ink); g->main_ = p->color == d->main;
-  if (p->kind == P_BOARD) { const char *t; double w; size_t n; board_fit(p, e, &w, &g->cols, &g->rows, &t); g->w = w; n = strlen(t) + 1; if (ngtext + (int)n > cgtext) gtext = realloc(gtext, cgtext = 2 * (ngtext + n) + 256); g->text = ngtext; memcpy(gtext + ngtext, t, n); ngtext += n; }
+  if (p->kind == P_BOARD) { const char *t; double w; size_t n; board_fit(p, e, &w, &g->cols, &g->rows, &t); g->w = w; g->narrow = p->narrow ? p->narrow : 1; n = strlen(t) + 1; if (ngtext + (int)n > cgtext) gtext = realloc(gtext, cgtext = 2 * (ngtext + n) + 256); g->text = ngtext; memcpy(gtext + ngtext, t, n); ngtext += n; }
 }
 static void find_objects(void)
 {
@@ -475,16 +502,22 @@ static void grow_job(int k, int th)
   }
   w->used = 1;
 }
+static unsigned wood_at(int x, int y) { return (x * 73856093u ^ y * 19349663u) >> 5 & (NWOOD - 1); }
 static void find_woods(void)
 {
   int i, k, n, again = wood_ents != ents_version; Wood *w; nwoods = ngrow = 0; if (!VAR(V_TREES)) return;
   if (!kinds[0].ntri) {
     GCell g[6]; trees_start(); for (k = 0; k < 6; k++) { Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
       g[k].verts = MEM_AT(s->m); g[k].tris = g[k].verts + nv + ((z.accelerationStructureSize + 255) & ~(VkDeviceSize)255); send(MEM_BUF(s->m), s->m.off, v, n * 36); send(MEM_BUF(s->m), s->m.off + (g[k].tris - g[k].verts), t, n * 4); tri_geo(&j, g[k].verts, 3 * n, 0, n); s->addr = tree_new(&j, &z, MEM_BUF(s->m), s->m.off + nv, &s->as); } put(&m_kinds, g, sizeof g); }
-  if (nwood > NWOOD / 2) { for (i = 0; i < NWOOD; i++) if (wood[i]) { free(wood[i]->t); free(wood[i]->m); free(wood[i]); wood[i] = NULL; } nwood = 0; }
+  if (nwood > NWOOD / 2) {                                                   /* those not seen for longest go. The others stay: to grow them all again in one frame is a hitch */
+    static Wood *keep[NWOOD]; int age[2] = { 600, 2 }, m = 0; for (k = 0; k < 2; k++) { for (m = i = 0; i < NWOOD; i++) m += wood[i] && frame - wood[i]->seen <= age[k]; if (m < NWOOD / 3) break; }
+    if (k == 2) k = 1;
+    for (m = i = 0; i < NWOOD; i++) { if ((w = wood[i])) { if (frame - w->seen <= age[k]) keep[m++] = w; else { free(w->t); free(w->m); free(w); } } wood[i] = NULL; }
+    for (nwood = m, i = 0; i < m; i++) { unsigned h = wood_at(keep[i]->ix, keep[i]->iy); while (wood[h]) h = (h + 1) & (NWOOD - 1); wood[h] = keep[i]; }
+  }
   if (again) { wood_ents = ents_version; for (i = 0; i < NWOOD; i++) if (wood[i]) wood[i]->live = -1; }
   for (i = 0; i < nshow; i++) if (show[i]->lev >= TREELEV) {
-    int s = show[i]->lev - TREELEV, x = show[i]->ix >> s, y = show[i]->iy >> s; unsigned h = (x * 73856093u ^ y * 19349663u) >> 5 & (NWOOD - 1); while ((w = wood[h]) && (w->ix != x || w->iy != y)) h = (h + 1) & (NWOOD - 1);
+    int s = show[i]->lev - TREELEV, x = show[i]->ix >> s, y = show[i]->iy >> s; unsigned h = wood_at(x, y); while ((w = wood[h]) && (w->ix != x || w->iy != y)) h = (h + 1) & (NWOOD - 1);
     if (!w) { w = wood[h] = calloc(1, sizeof *w); w->ix = x; w->iy = y; w->live = -1; nwood++; } if (w->seen == frame) continue; w->seen = frame; if (w->live < 0) grow[ngrow++] = w; if (nwoods < MAXSLOT) woods[nwoods++] = w;
   }
   parallel(ngrow, grow_job);
@@ -619,6 +652,13 @@ static int pipe_new(int i, const uint32_t *code, size_t n)
   if (!OK(vkCreateShaderModule(dev, &si, NULL, &sm))) return 0;
   ci.stage.module = sm; ok = OK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipes[i])); vkDestroyShaderModule(dev, sm, NULL); return ok;
 }
+/* The driver turns the programs into the card's own code. It keeps the result, but the first time that takes seconds, so it
+   is done to one side while the processor draws */
+static const struct { int i; const uint32_t *code; size_t n; } PROG[] = { { P_TRACE, SPV_TRACE, sizeof SPV_TRACE }, { P_TIME, SPV_TIME, sizeof SPV_TIME }, { P_SMOOTH, SPV_SMOOTH, sizeof SPV_SMOOTH }, { P_MIX, SPV_MIX, sizeof SPV_MIX }, { P_HOLD, SPV_HOLD, sizeof SPV_HOLD }, { P_SHOW, SPV_SHOW, sizeof SPV_SHOW }, { P_LUTS, SPV_LUTS, sizeof SPV_LUTS } };
+static pthread_t maker[COUNT(PROG)]; static int nmaker; static _Atomic int made, unmade;
+static void *make_pipe(void *k_) { int k = (int)(intptr_t)k_; if (!pipe_new(PROG[k].i, PROG[k].code, PROG[k].n)) unmade++; made++; return NULL; }
+static void pipes_begin(void) { int k; for (k = 0; k < (int)COUNT(PROG); k++) if (pthread_create(&maker[nmaker], NULL, make_pipe, (void *)(intptr_t)k)) make_pipe((void *)(intptr_t)k); else nmaker++; }
+static int pipes_end(void) { while (nmaker) pthread_join(maker[--nmaker], NULL); return !unmade; }
 static int chain_new(int w, int h)
 {
   VkSurfaceCapabilitiesKHR c; VkSwapchainCreateInfoKHR ci = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf, .imageFormat = VK_FORMAT_B8G8R8A8_UNORM, .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT, .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE }; VkSwapchainKHR old = chain; uint32_t i;
@@ -667,7 +707,7 @@ int rt_start(void *x, uint32_t win, int must)
     VkCommandBufferAllocateInfo ca = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 }; VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; VkSemaphoreCreateInfo sc = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; VkDescriptorSetAllocateInfo da = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 1, .pSetLayouts = &dsl };
     if (!OK(vkAllocateCommandBuffers(dev, &ca, &fr[i].cb)) || !OK(vkCreateFence(dev, &fc, NULL, &fr[i].fence)) || !OK(vkCreateSemaphore(dev, &sc, NULL, &fr[i].got)) || !OK(vkAllocateDescriptorSets(dev, &da, &fr[i].set)) || !buf_new(&fr[i].stage, STAGE, FROM_HERE) || !buf_new(&fr[i].uni, sizeof(GFrame), FROM_HERE) || !buf_new(&fr[i].holes, 64, TO_HERE)) return 0;
   }
-  if (!pipe_new(P_TRACE, SPV_TRACE, sizeof SPV_TRACE) || !pipe_new(P_TIME, SPV_TIME, sizeof SPV_TIME) || !pipe_new(P_SMOOTH, SPV_SMOOTH, sizeof SPV_SMOOTH) || !pipe_new(P_MIX, SPV_MIX, sizeof SPV_MIX) || !pipe_new(P_HOLD, SPV_HOLD, sizeof SPV_HOLD) || !pipe_new(P_SHOW, SPV_SHOW, sizeof SPV_SHOW) || !pipe_new(P_LUTS, SPV_LUTS, sizeof SPV_LUTS)) return 0;
+  pipes_begin();
   begin();
   { uint16_t ix[NTRI][3]; int a, e, u, v, t = 0; Job jb; for (v = 0; v < M; v++) for (u = 0; u < M; u++) { a = v * (M + 1) + u; if ((u ^ v) & 1) { uint16_t q[2][3] = { { a, a + 1, a + M + 1 }, { a + 1, a + M + 2, a + M + 1 } }; memcpy(ix[t], q, 12); } else { uint16_t q[2][3] = { { a, a + 1, a + M + 2 }, { a, a + M + 2, a + M + 1 } }; memcpy(ix[t], q, 12); } t += 2; }
     for (e = 0; e < 4 * M; e++) { int f = (e + 1) % (4 * M), R[2] = { e, f }, s = (M + 1) * (M + 1); for (a = 0; a < 2; a++) { int z = R[a] / M, y = R[a] % M; R[a] = z == 0 ? y : z == 1 ? y * (M + 1) + M : z == 2 ? M * (M + 1) + M - y : (M - y) * (M + 1); } { uint16_t q[2][3] = { { R[0], s + e, R[1] }, { R[1], s + e, s + f } }; memcpy(ix[t], q, 12); } t += 2; }
@@ -677,12 +717,13 @@ int rt_start(void *x, uint32_t win, int must)
   { unsigned char f[256 * FONT_H]; for (j = 0; j < 256; j++) memcpy(f + j * FONT_H, font_glyph(j), FONT_H); if (!put(&m_font, f, sizeof f)) return 0; }
   if (!send_layers() || !send_blue() || !img_new(&lut[L_SUN], 256, 64, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_MANY], 48, 32, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_SKY], 192, 128, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_LIGHT], 128, 1, VK_FORMAT_R16G16B16A16_SFLOAT)) return 0;
   flush(); if (lost) return 0;
-  trees_start(); rt_on = 1; return 1;
+  trees_start(); return 1;
 }
+int rt_ready(int wait) { if (rt_on) return 1; if (!wait && made < (int)COUNT(PROG)) return 0; if (!pipes_end()) return -1; rt_on = 1; return 1; }
 /* everything is given back in order: a driver may still be busy with it on threads of its own when the program ends */
 void rt_stop(void)
 {
-  int i; if (!rt_on) return;
+  int i; pipes_end(); if (!rt_on) return;
   rt_on = 0; all_quiet(); vkDeviceWaitIdle(dev);
   if (chain) vkDestroySwapchainKHR(dev, chain, NULL);
   for (i = 0; i < COUNT(sdone); i++) if (sdone[i]) vkDestroySemaphore(dev, sdone[i], NULL);
@@ -743,13 +784,13 @@ static const float *streets(void)
 /* w x h of window from rw x rh worked out. n: how many frames the eye has been still */
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
-  GFrame g; VkBufferCopy hc = { 0, 0, 64 }; double t = now(), s; V3 e, q; (void)hc;
+  GFrame g; double t = now(), s, at[5]; V3 e, q; waits = grew = 0;
   if (surf && (stale || !chain || sw != w || sh != h)) chain_new(w, h);
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
-  fi ^= 1; begin(); set_now = fi; tick++; sweep();
+  fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
   if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; }
-  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); find_woods(); } find_objects(); find_buildings(); find_bridges(); find_all();
+  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); at[2] = now(); find_woods(); } else at[2] = now(); at[3] = now(); find_objects(); find_buildings(); find_bridges(); find_all(); at[4] = now();
   memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
   { int i = n ? n : frames % 32; g.jit[0] = i ? halton(i, 2) - .5 : 0; g.jit[1] = i ? halton(i, 3) - .5 : 0; }
@@ -765,7 +806,8 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (air_was != g.air) { air_was = g.air; step(P_LUTS, 256, 64, 0, 0); step(P_LUTS, 48, 32, 1, 0); step(P_LUTS, 128, 1, 3, 0); }
   if (!n) step(P_LUTS, 192, 128, 2, 0);
   step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
-  vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
+  vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; s = now(); if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
+  snprintf(rt_note, sizeof rt_note, "card before %.1f, tidying %.1f, ground %.1f, woods %.1f, things %.1f, orders %.1f, handing over %.1f; %d waits, %d more memory", at[0] - t, at[1] - at[0], at[2] - at[1], at[3] - at[2], at[4] - at[3], s - at[4], now() - s, waits, grew);
 }
 
 static const double SCALE[] = { 1, .85, .72, .6, .5, .42 };
