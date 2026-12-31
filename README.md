@@ -9,6 +9,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | | |
 |---|---|
 | ![The Army's research pier at Duck](doc/duck.jpg) | ![From its deck, out to sea](doc/duck_deck.jpg) |
+| ![Surf at Duck](doc/surf.jpg) | ![The same beach from 80 m up](doc/surf_above.jpg) |
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
 | ![Enterprise in Dry Dock 12, under Big Blue](doc/drydock.jpg) | ![Dry docks 10 and 11](doc/docks.jpg) |
 | ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
