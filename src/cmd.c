@@ -220,7 +220,7 @@ CMD(move)
   changed();
 }
 CMD(put) { int i; double la, lo; char b[64]; NEED(3, "put NAME LAT,LON|OTHER      onto the ground there, or on top of OTHER") if ((i = which(argv[1])) < 0) return; if (!place(argv[2], &la, &lo, NULL)) { con_print("where is %s?", argv[2]); return; } remember();
-  { char *c = strchr(argv[2], ','); int j = ent_find(argv[2]); if (!strcmp(argv[2], ".")) j = sel; ent_put(&ents[i], "on", j >= 0 && j != i && defs[ents[j].def].npart ? ents[j].name : NULL); if (c && j < 0) { *c = 0; keyed(&ents[i], "lat", argv[2]); keyed(&ents[i], "lon", c + 1); }     /* every digit as given */
+  { char *c = strchr(argv[2], ','); int j = ent_find(argv[2]); if (!strcmp(argv[2], ".")) j = sel; ent_put(&ents[i], "up", NULL); ent_put(&ents[i], "on", j >= 0 && j != i && defs[ents[j].def].npart ? ents[j].name : NULL); if (c && j < 0) { *c = 0; keyed(&ents[i], "lat", argv[2]); keyed(&ents[i], "lon", c + 1); }     /* every digit as given */
     else if (j >= 0) { char m[80]; mp_text(ents[j].geo.lat, 24, m, sizeof m); ent_put(&ents[i], "lat", m); mp_text(ents[j].geo.lon, 24, m, sizeof m); ent_put(&ents[i], "lon", m); }
     else { snprintf(b, sizeof b, "%.16g", la); ent_put(&ents[i], "lat", b); snprintf(b, sizeof b, "%.16g", lo); ent_put(&ents[i], "lon", b); } }
   changed(); }

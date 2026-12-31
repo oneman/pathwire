@@ -232,7 +232,7 @@ static void work_out(Ent *e)
   s = ent_get(e, "msl"); e->agl = !s;
   if (e->agl && (s = ent_get(e, "on"))) {                   /* on=: it lies on that, wherever that has got to; if that is not under it, on the ground */
     double h; i = ent_find(s);
-    if (i >= 0 && &ents[i] != e) { work_out(&ents[i]); held = ent_top(&ents[i], la, lo_, &h, &top); } else if (i < 0 && !strcmp(s, "roof")) { held = roof_top(la, lo_, &h); top = f.u; }
+    if (i >= 0 && &ents[i] != e) { work_out(&ents[i]); held = ent_top(&ents[i], la, lo_, (s = ent_get(e, "up")) ? mpf_get_d(ents[i].geo.alt) + len_d(s, 0) : INFINITY, &h, &top); } else if (i < 0 && !strcmp(s, "roof")) { held = roof_top(la, lo_, &h); top = f.u; }
     if (held) { c = h + 2e-5; if (!level) { x = vnorm(vmad(x, top, -vdot(x, top))); y = vcross(top, x); up = top; } }
   }
   if (e->agl && !held && (s = ent_get(e, "on")) && !strcmp(s, "bridge") && ent_find(s) < 0 && deck_top(la, lo_, &c, &top)) { held = 1; c += 2e-5; if (!level) { x = vnorm(vmad(x, top, -vdot(x, top))); y = vcross(top, x); up = top; } }

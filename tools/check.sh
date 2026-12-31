@@ -36,6 +36,8 @@ want "cardstock is 9 thousandths thick"    "$here; add cardstock p; info p" '0.0
 want "paper lies on the table, 30 in up"   "$here; $table; add letter p; put p table; dist p table" 'straight through 762 mm  2 ft 6 in'
 want "and on a bridge, 106 ft over the James" 'clear; add letter p lat=37.5319 lon=-77.42992 on=bridge; add letter q lat=37.5319 lon=-77.42992; dist p q' 'straight through 32.4'
 want "and on the ground if the table goes" "$here; $table; add letter p; put p table; move table 5m 0; dist p table" 'straight through 5.00 m'
+want "or on a deck with a mast above"      "$here; def m \"m\"; box 0 0 0 4m 4m 1m; cyl 0 0 1m 0.1m 9m; box 0 0 8m 4m 0.2m 0.2m; } ; add m m lat=37.2341 lon=-76.7826; add letter p on=m up=1m; set p lon=-76.782610; dist p m" 'straight through 1.3'
+want "paper lies on a hull or a wing"      "$here; def hull \"h\"; loft 0 2 -1 -2 1 -2 1 2 -1 2  -2 -3 2 -3 2 3 -2 3; } ; add hull h lat=37.2341 lon=-76.7826 msl=30m; add letter p; put p h; dist p h" 'straight through 2.00 m'
 said
 want "a sheet is placed and written on"    'add letter p text="stay|put" lat=37.23410123456789012345 lon=-76.7826 on=table; del r; keep' 'kept: 1 thing' "$t/w1.cfg"
 want "whatever is written on it"           'add letter p lat=1 lon=1 text="a; b \"c; d\" // e"; add letter q lat=1 lon=1 text="x;y"; keep' 'kept: 2 things' "$t/w5.cfg"

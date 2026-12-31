@@ -210,7 +210,7 @@ void rt_stop(void);
 extern int *over_lo, *over_hi;                           /* what has been written on in each row of it, NULL for none */
 
 /* ---- touch.c: what lies on what ---- */
-int  ent_top(const Ent *e, double lat, double lon, double *h, V3 *n);    /* how high e's top is there, m above the sea, and which way it faces; 0 = it is not there */
+int  ent_top(const Ent *e, double lat, double lon, double want, double *h, V3 *n);    /* how high the top of e is there, or whichever surface is nearest to want, m above the sea, and which way it faces; 0 = it is not there */
 int  roof_top(double lat, double lon, double *h);                        /* the same for the plain buildings */
 void lay(Ent *e);                                                        /* e has just been put at the cursor: rest it on what is there */
 int  slide(int i, double x0, double y0, double x1, double y1);           /* move ents[i] as far as the cursor went, over what is under it */
