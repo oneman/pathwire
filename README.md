@@ -54,9 +54,12 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | [ ], x, y, z | turn it, take it away, another like it, undo |
 | , . n | sun back and on a quarter hour, sun as it is now |
 | u | sound off and on |
+| **h** | what is written over the picture off and on: the time, where you are, how long pathwire has been running, and the rest |
 | m m | measure between two places |
 | click, tab | select |
 | \` (under escape) | the console |
+
+A drag to the right looks right and a drag up looks up. `set invert 1` turns up and down about, and `set mouse .5` turns you half as far. The screen's own cursor is hidden over the picture; a small cross shows where the mouse points while it moves, and `set pointer 0` does without.
 
 `walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
 

@@ -50,6 +50,10 @@ static int open_window(void)
   pr = atom("WM_PROTOCOLS"); wm_delete = atom("WM_DELETE_WINDOW"); xcb_change_property(xc, XCB_PROP_MODE_REPLACE, win, pr, XCB_ATOM_ATOM, 32, 1, &wm_delete);
   gc = xcb_generate_id(xc); xcb_create_gc(xc, gc, win, 0, NULL); maxreq = (size_t)xcb_get_maximum_request_length(xc) * 4;
   x = xcb_get_extension_data(xc, &xcb_shm_id); if (x && x->present && !getenv("PW_NOSHM")) shm_ev = x->first_event;
+  { /* the screen's own cursor would lie over the picture: an empty one. pointer_draw() shows where the mouse is */
+    xcb_pixmap_t p = xcb_generate_id(xc); xcb_cursor_t cu = xcb_generate_id(xc); xcb_gcontext_t g1 = xcb_generate_id(xc); uint32_t no = 0; xcb_rectangle_t all = { 0, 0, 8, 8 };
+    xcb_create_pixmap(xc, 1, p, win, 8, 8); xcb_create_gc(xc, g1, p, XCB_GC_FOREGROUND, &no); xcb_poly_fill_rectangle(xc, p, g1, 1, &all); xcb_create_cursor(xc, cu, p, p, 0, 0, 0, 0, 0, 0, 0, 0);
+    xcb_change_window_attributes(xc, win, XCB_CW_CURSOR, &cu); xcb_free_cursor(xc, cu); xcb_free_gc(xc, g1); xcb_free_pixmap(xc, p); }
   xcb_map_window(xc, win); xcb_flush(xc); buffers(win_w, win_h);
   return 1;
 }
@@ -71,17 +75,22 @@ static const char *key_name(int k, char *b)
   return "";
 }
 
-static int focus, drag, dragged, new_w, new_h; static double dx0, dy0, moved_at, raw_at; static unsigned char down[256];
+static int focus, drag, dragged, new_w, new_h; static double dx0, dy0, moved_at, raw_at, seen_at = -9; static unsigned char down[256];
 static void let_go(void) { int k; char b[8]; boost = 0; for (k = 0; k < 256; k++) if (down[k]) { down[k] = 0; cmd_key(key_name(k, b), 0); } }
 
 /* what comes straight from the devices: the keys that move you, how far the mouse went while a drag turns you (so the edge
    of the screen does not stop it), and a gamepad. See hid.c */
 static int  raw_wants(int c) { char b[8]; return !con_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
 static void raw_key(int c, int dn) { char b[8]; if (c == 42 || c == 54) { boost = dn; return; } if (down[c] == dn) return; down[c] = dn; cmd_key(key_name(c, b), dn); }
-static void raw_move(int dx, int dy) { double k = .25 * VAR(V_MOUSE); if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); cmdf("orbit %g %g", dx * k, (cam.walk ? -dy : dy) * -k); }
+static void look(double dx, double dy) { double k = .14 * VAR(V_MOUSE); cmdf("orbit %g %g", dx * k, VAR(V_INVERT) ? dy * k : -dy * k); }      /* right is right and up is up */
+static void raw_move(int dx, int dy) { if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); look(dx, dy); }
 static void raw_stick(const double *s) { cmdf("stick %.3f %.3f %.3f %.3f %.3f", s[0], s[1], s[2], s[3], s[4]); }
 static const HidTo RAW = { raw_wants, raw_key, raw_move, raw_stick, cmd_key };
 static void raw(void) { if (focus && VAR(V_HIDRAW)) { hid_focus(1); hid_poll(); } }
+/* what is written over the picture changes by itself: the clock each second, and the mouse's cross, gone soon after it rests */
+static int pointing(void) { return VAR(V_POINTER) && !(drag && dragged) && now() - seen_at < 1.5; }
+static void tick(void) { static int sec, was; int s = run_secs(), p = pointing(); if ((s != sec && VAR(V_HUD)) || p != was) dirty |= 2; sec = s; was = p; }
+static void writing(uint32_t *o, int n) { if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); if (pointing()) pointer_draw(o, win_w, win_h); }
 static void rest(int ms) { struct pollfd fd[17] = { { xcb_get_file_descriptor(xc), POLLIN, 0 } }; poll(fd, 1 + hid_fds(fd + 1, 16), ms); }      /* until something happens */
 
 static void event(xcb_generic_event_t *ev)
@@ -106,11 +115,11 @@ static void event(xcb_generic_event_t *ev)
     if (p->detail == 4 || p->detail == 5) { if (con_open) con_page(p->detail == 4 ? 3 : -3); else cmdf("zoom %g %g %g", p->detail == 4 ? 1.25 : 1 / 1.25, mouse_x, mouse_y); break; }
     if (p->detail <= 3) { drag = p->detail == 1 && (p->state & XCB_MOD_MASK_SHIFT) && sel >= 0 ? 4 : p->detail; dragged = 0; dx0 = mouse_x; dy0 = mouse_y; } break; }
   case XCB_BUTTON_RELEASE: { xcb_button_release_event_t *p = (void *)ev; if (p->detail > 3) break; if (drag && !dragged) { sprintf(b, "mouse%d", p->detail); cmd_key(b, 1); } if (drag == 1 && dragged) cmd_let_go(now() - moved_at); drag = 0; break; }
-  case XCB_MOTION_NOTIFY: { xcb_motion_notify_event_t *m = (void *)ev; double dx = m->event_x - mouse_x, dy = m->event_y - mouse_y; mouse_x = m->event_x; mouse_y = m->event_y;
+  case XCB_MOTION_NOTIFY: { xcb_motion_notify_event_t *m = (void *)ev; double dx = m->event_x - mouse_x, dy = m->event_y - mouse_y; mouse_x = m->event_x; mouse_y = m->event_y; seen_at = now(); if (VAR(V_POINTER)) dirty |= 2;
     if (!drag || (!dragged && hypot(mouse_x - dx0, mouse_y - dy0) < 4)) break;
     moved_at = now(); { int more = dragged; if (!dragged) { dragged = 1; dx = mouse_x - dx0; dy = mouse_y - dy0; }
     if (drag == 4) { if (sel >= 0) cmdf("slide . %g %g %g %g%s", mouse_x - dx, mouse_y - dy, mouse_x, mouse_y, more ? " more" : ""); break; } }
-    if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else if (now() - raw_at > .1) cmdf("orbit %g %g", dx * .25 * VAR(V_MOUSE), (cam.walk ? -dy : dy) * -.25 * VAR(V_MOUSE));
+    if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else if (now() - raw_at > .1) look(dx, dy);
     break; }
   case 0: { xcb_generic_error_t *e = (void *)ev; fprintf(stderr, "pathwire: X error %d (request %d)\n", e->error_code, e->major_code); break; }
   }
@@ -126,9 +135,9 @@ static void rt_loop(int trace)
   while (!quit && !xcb_connection_has_error(xc) && !rt_lost()) {
     double keys, wrote; int moved, sea; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
-    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); keys = now(); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
+    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); tick(); keys = now(); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
     sea = rt_sea(); if (!moved && !(dirty & 2) && n >= most && !sea) { rest(30); continue; }
-    if (moved || n < most || sea || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
+    if (moved || n < most || sea || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); writing(o, n); } }
     wrote = now();
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
@@ -152,7 +161,7 @@ static void soft_loop(int trace, int till)
     if (shm_busy) { rest(5); continue; }                             /* the last picture is still on its way out */
     if (new_w != win_w || new_h != win_h) { buffers(new_w, new_h); fresh = 1; }
     if ((dirty & 1 || pending) && t - drawn < .007) { rest(1); continue; }     /* faster than any screen */
-    dt = fmin(t - last, .1); last = t; cmd_frame(dt);
+    dt = fmin(t - last, .1); last = t; cmd_frame(dt); tick();
     if (dirty & 1 || pending) {
       /* something moves: each frame has about a screen's refresh to be made in, so work out fewer pixels on a slow machine. The
          number is changed only when it has been wrong for a while; a picture that kept changing sharpness would flicker */
@@ -167,8 +176,7 @@ static void soft_loop(int trace, int till)
     if (dirty & 2) { dirty &= ~2; show = 1; }
     if (!show) continue;
     memcpy(fb, scene, (size_t)win_w * win_h * 4); drawn = t;
-    if (VAR(V_HUD)) hud_draw(fb, win_w, win_h, n);
-    if (con_open) con_draw(fb, win_w, win_h);
+    writing(fb, n);
     present();
     if (trace) fprintf(stderr, "%.1f ms, %.1f drawing, %.1f of it pixels, sharpness -%d, %d new, %d patches, %d\n", (now() - t) * 1e3, render_ms, render_shade_ms, q, pending, render_patches, n);
   }

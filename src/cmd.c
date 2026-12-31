@@ -35,6 +35,7 @@ Var vars[] = {
   { "hidraw", 1, 0, 1, "read the keyboard, mouse and gamepad straight from the kernel, where that is allowed (see devices)" }, { "mouse", 1, .05, 20, "how far a drag turns you" },
   { "sound", 1, 0, 1, "how loud, 0 is off" }, { "wind", 3, 0, 40, "metres a second, for what it sounds like" },
   { "sea", 1, 0, 10, "how fast the waves go, 0 stands still" }, { "swell", .9, 0, 4, "how high the waves come in to a beach on the open sea, metres" },
+  { "invert", 0, 0, 1, "1: pull the mouse down to look up" }, { "pointer", 1, 0, 1, "a cross where the mouse points, while it moves" },
 };
 
 /* ------------------------------------------------------------------ words */
@@ -710,8 +711,12 @@ int cmd_complete(const char *s, char *out, size_t n)
   return hits;
 }
 
+static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static double started;
+double run_secs(void) { return mono() - started; }
 void cmd_start(void)
 {
+  started = mono();
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
     "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select",
