@@ -214,7 +214,7 @@ static int send_blue(void)
 #define NTRI (2 * M * M + 8 * M)
 #define MAXSLOT 8192
 #define TREELEV 15                                                           /* from this fine on (150 m across) each tree is one of its own */
-typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g;   uint64_t open; } Patch;
+typedef struct { int lev, ix, iy, slot, built, used, want, sent; double lat0, lon0, dla, dlo, mx, my; V3 mid; float (*v)[3], rmax, skirt, ball[16][4]; int nseg; float *seg; int *cell; int16_t (*shove)[2]; Mem m; VkAccelerationStructureKHR as; uint64_t addr; GPatch g;   uint64_t open; } Patch;
 #define NHASH 32768
 static Patch *hash[NHASH]; static int npatch, slots[MAXSLOT], nslot, frame; static Patch *show[MAXSLOT], *todo[MAXSLOT], *want[MAXSLOT]; static int nshow, ntodo, nwant, pending; static VkAccelerationStructureBuildSizesInfoKHR patch_size;
 
@@ -239,9 +239,25 @@ static uint64_t open_of(const Patch *p)                                      /* 
     for (j = 0; j < 3; j++) { uint64_t u; memcpy(&u, &v[j], 8); h = (h ^ u ^ u >> 29) * 1099511628211ull; } }
   return h;
 }
+/* The edge of a wood is steep, and the points of the ground can be 40 m apart. So the points on both sides of an edge are moved
+   toward each other, and what would be a slope is a wall of trees. Along the rim they only move along it, as next door does */
+static double chance_(int64_t a, int64_t b, int c) { uint64_t h = (uint64_t)a * 0x9e3779b97f4a7c15ull ^ (uint64_t)b * 0xc2b2ae3d27d4eb4full ^ (uint64_t)c * 0x165667b19e3779f9ull; h = (h ^ h >> 29) * 0xbf58476d1ce4e5b9ull; return (h >> 40) / 16777216.; }
+static void shove(Patch *p, double (*top)[M + 1])
+{
+  float low[M + 1][M + 1]; int i, j, k; memset(low, 0, sizeof low); p->shove = calloc((M + 1) * (M + 1), sizeof *p->shove);
+  for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) {
+    static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; int in = top[j][i] > 0, d[2] = { 0, 0 }, rim[2] = { i == 0 || i == M, j == 0 || j == M }; double l;
+    for (k = 0; k < 4; k++) { int x = i + D[k][0], y = j + D[k][1]; if (rim[k >> 1] || x < 0 || y < 0 || x > M || y > M || (top[y][x] > 0) == in) continue; d[k >> 1] += D[k][0] + D[k][1]; }
+    if ((l = hypot(d[0], d[1])) > 0) {
+      int64_t a = llround((p->lat0 + p->dla * j / M) * 1e6), b = llround((p->lon0 + p->dlo * i / M) * 1e6); double far = .22 + .22 * chance_(a, b, 21); if (in) low[j][i] = .62 + .3 * chance_(a, b, 22);      /* ragged, and lower at the edge */
+      for (k = 0; k < 2; k++) p->shove[j * (M + 1) + i][k] = 65534 * far * d[k] / l;
+    }
+  }
+  for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (low[j][i]) top[j][i] *= low[j][i];
+}
 static void patch_build(Patch *p)
 {
-  int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
+  int any = 0; double top[M + 1][M + 1]; int i, j, k; unsigned char clear[(M + 1) * (M + 1)]; double res = p->my / M, hlo = 1e9, hhi = -1e9, cl[M + 1], sl[M + 1], wn = 1, wm = 0; V3 up, d; GPatch *g = &p->g;
   p->nseg = g->nseg = ground_lines(p->lat0, p->lon0, p->dla, p->dlo, &p->seg, &p->cell); g->roof = VAR(V_TREES) && p->lev < TREELEV;
   if (g->roof) {
     clearings(p->seg, p->nseg, p->mx, p->my, M, clear); p->open = open_of(p);
@@ -250,10 +266,18 @@ static void patch_build(Patch *p)
       for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (hypot((j / (double)M - y) * p->my, (i / (double)M - x) * p->mx) < r) clear[j * (M + 1) + i] = 1;
     }
   }
-  p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
+  memset(top, 0, sizeof top); p->v = malloc(NV * sizeof *p->v); for (i = 0; i <= M; i++) { double lo = (p->lon0 + p->dlo * i / M) * RAD; cl[i] = cos(lo); sl[i] = sin(lo); }
+  if (g->roof && res < 160) {                                                /* the tops of the trees */
+    for (j = 0; j <= M; j++) for (i = 0; i <= M; i++) if (!clear[j * (M + 1) + i] && (top[j][i] = canopy(p->lat0 + p->dla * j / M, p->lon0 + p->dlo * i / M, res)) > 0) any = 1;
+    if (any) shove(p, top);
+  }
   for (j = 0; j <= M; j++) {
-    double la = p->lat0 + p->dla * j / M, s = sin(la * RAD), c = cos(la * RAD), n = WGS_A / sqrt(1 - WGS_E2 * s * s);
-    for (i = 0; i <= M; i++) { double lo = p->lon0 + p->dlo * i / M, h = ground(la, lo, res) + (g->roof && !clear[j * (M + 1) + i] ? canopy(la, lo, res) : 0); V3 q = vsub(v3((n + h) * c * cl[i], (n + h) * c * sl[i], (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001); }
+    double la0 = p->lat0 + p->dla * j / M, s0 = sin(la0 * RAD), c0 = cos(la0 * RAD), n0 = WGS_A / sqrt(1 - WGS_E2 * s0 * s0);
+    for (i = 0; i <= M; i++) {
+      const int16_t *q_ = p->shove ? p->shove[j * (M + 1) + i] : NULL; double la = la0, lo = p->lon0 + p->dlo * i / M, s = s0, c = c0, n = n0, cx = cl[i], sx = sl[i], h; V3 q;
+      if (q_ && (q_[0] || q_[1])) { lo += p->dlo / M * q_[0] / 65534; la += p->dla / M * q_[1] / 65534; s = sin(la * RAD); c = cos(la * RAD); n = WGS_A / sqrt(1 - WGS_E2 * s * s); cx = cos(lo * RAD); sx = sin(lo * RAD); }
+      h = ground(la, lo, res) + top[j][i]; q = vsub(v3((n + h) * c * cx, (n + h) * c * sx, (n * (1 - WGS_E2) + h) * s), p->mid); f3(p->v[j * (M + 1) + i], q); hlo = fmin(hlo, h); hhi = fmax(hhi, h); p->rmax = fmax(p->rmax, vlen(q) * 1.0001);
+    }
   }
   p->skirt = fmin((hhi - hlo) * .15 + p->my * .001, p->my * .2); if (g->roof) p->skirt = fmax(p->skirt, 28 * clampd((160 - res) / 80, 0, 1)); up = enu_at(p->lat0 + p->dla / 2, p->lon0 + p->dlo / 2).u; d = vmul(up, -p->skirt); p->rmax += p->skirt;
   for (i = 0; i < 4 * M; i++) { int e = i / M, x = i % M, at = e == 0 ? x : e == 1 ? x * (M + 1) + M : e == 2 ? M * (M + 1) + M - x : (M - x) * (M + 1); float *f = p->v[(M + 1) * (M + 1) + i]; const float *q = p->v[at]; f[0] = q[0] + d.x; f[1] = q[1] + d.y; f[2] = q[2] + d.z; }
@@ -272,14 +296,15 @@ static void build_job(int k, int t) { (void)t; patch_build(todo[k]); }
 static void patch_send(Patch *p)                                             /* to the card, once built */
 {
   if (p->sent) return;
-  VkDeviceSize nv = (NV * 12 + 255) & ~255, na = (patch_size.accelerationStructureSize + 255) & ~(VkDeviceSize)255, ns = p->nseg * 48, nc = p->nseg ? (401 + p->cell[400]) * 4 : 0; Job j;
+  VkDeviceSize nv = (NV * 12 + (p->shove ? (M + 1) * (M + 1) * 4 : 0) + 255) & ~255, na = (patch_size.accelerationStructureSize + 255) & ~(VkDeviceSize)255, ns = p->nseg * 48, nc = p->nseg ? (401 + p->cell[400]) * 4 : 0; Job j;
   if (!mem_new(&p->m, nv + na + ns + nc + 16)) return;
   send(MEM_BUF(p->m), p->m.off, p->v, NV * 12); p->g.verts = MEM_AT(p->m);
+  if (p->shove) { send(MEM_BUF(p->m), p->m.off + NV * 12, p->shove, (M + 1) * (M + 1) * 4); p->g.roof = 2; free(p->shove); p->shove = NULL; }
   if (p->nseg) { VkDeviceSize a = p->m.off + nv + na; send(MEM_BUF(p->m), a, p->seg, ns); send(MEM_BUF(p->m), a + ns, p->cell, nc); p->g.seg = MEM_AT(p->m) + nv + na; p->g.cell = p->g.seg + ns; free(p->seg); free(p->cell); p->seg = NULL; p->cell = NULL; }
   send(MEM_BUF(m_patches), m_patches.off + (VkDeviceSize)p->slot * sizeof(GPatch), &p->g, sizeof p->g);
   tri_geo(&j, MEM_AT(p->m), NV, MEM_AT(m_index), NTRI); p->addr = tree_new(&j, &patch_size, MEM_BUF(p->m), p->m.off + nv, &p->as); p->sent = 1;
 }
-static void patch_free(Patch *p) { later(&p->m, &p->as); slots[nslot++] = p->slot; free(p->v); free(p->seg); free(p->cell); free(p); }
+static void patch_free(Patch *p) { later(&p->m, &p->as); slots[nslot++] = p->slot; free(p->v); free(p->shove); free(p->seg); free(p->cell); free(p); }
 static unsigned spot_of(int lev, int ix, int iy) { return (lev * 73856093u ^ ix * 19349663u ^ iy * 83492791u) % NHASH; }
 static Patch *patch_get(int lev, int ix, int iy)
 {
