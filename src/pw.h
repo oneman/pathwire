@@ -243,7 +243,16 @@ void runs_tick(double dt);  void runs_look(void);  void runs_end(void);
 int  runs_recording(void);  int runs_playing(void);  int runs_say(char *out, size_t n);
 int  runs_find(const char *s, int zero);  void runs_list(void);
 void runs_play(int n, double speed);  void runs_frame(double dt);  void runs_stop(void);
+int  runs_said(const char *to, const char *text, const char *when, const char *card);    /* 1: it is in the run, and goes to GitHub with it */
 void runs_rewind(int n);  void runs_savepoint(const char *name);  void runs_origin(const char *s);
+
+/* ---- chat.c: what you type in the box at the bottom, t: commands, and all else is for Claude ---- */
+extern int chat_open;
+void chat_open_(void);  void chat_say(const char *text);
+int  chat_fits(const char *text);                  /* is this something pathwire can do as it stands? */
+double chat_near(double near);                     /* how near the eye has to see, so as to see a sheet that hangs in front of it */
+char *chat_cards(void);                            /* everything said that is in the world, as the commands that put it there */
+void chat_key(int sc, int shift, int ctrl);  void chat_draw(uint32_t *fb, int w, int h);     /* these two are in con.c, with the letters */
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
@@ -258,6 +267,9 @@ extern double mouse_x, mouse_y; extern int win_w, win_h;
 void cmd_start(void);
 void cmd(const char *line);             /* run one line, as if typed */
 void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int  cmd_split(char *s, char **argv);   /* into words, 420 at most; it writes over s */
+char *cmd_end(char *s);
+int  cmd_known(const char *name);  int cmd_place(const char *s);      /* is there a command, or a place, called that? */
 int  cmd_file(const char *path);
 void cmd_text(const char *text);        /* many lines, as if from a file */
 double eye_up(const char *s, double lat, double lon);
@@ -274,7 +286,7 @@ void world_text(char **out, size_t *n);
 void word_write(FILE *f, const char *s);           /* quoted if it has to be */
 void ent_write(FILE *f, const Ent *e);             /* the line that makes it again */
 void mp_text(const mpf_t v, int places, char *out, size_t n);
-extern int con_open;
+extern int con_open, con_mute;          /* con_mute: say nothing */
 void con_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */
 void con_page(int d);

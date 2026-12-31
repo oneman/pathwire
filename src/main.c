@@ -76,7 +76,7 @@ static void let_go(void) { int k; char b[8]; boost = 0; for (k = 0; k < 256; k++
 
 /* what comes straight from the devices: the keys that move you, how far the mouse went while a drag turns you (so the edge
    of the screen does not stop it), and a gamepad. See hid.c */
-static int  raw_wants(int c) { char b[8]; return !con_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
+static int  raw_wants(int c) { char b[8]; return !con_open && !chat_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
 static void raw_key(int c, int dn) { char b[8]; if (c == 42 || c == 54) { boost = dn; return; } if (down[c] == dn) return; down[c] = dn; cmd_key(key_name(c, b), dn); }
 static void raw_move(int dx, int dy) { double k = .25 * VAR(V_MOUSE); if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); cmdf("orbit %g %g", dx * k, (cam.walk ? -dy : dy) * -k); }
 static void raw_stick(const double *s) { cmdf("stick %.3f %.3f %.3f %.3f %.3f", s[0], s[1], s[2], s[3], s[4]); }
@@ -94,13 +94,14 @@ static void event(xcb_generic_event_t *ev)
   case XCB_CLIENT_MESSAGE: if (((xcb_client_message_event_t *)ev)->data.data32[0] == wm_delete) quit = 1; break;
   case XCB_FOCUS_IN: focus = 1; break;
   case XCB_FOCUS_OUT: focus = 0; hid_focus(0); let_go(); break;
-  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0 || (focus && hid_took(c) && !con_open)) break;
+  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0 || (focus && hid_took(c) && !con_open && !chat_open)) break;
     if (c == 42 || c == 54) boost = 1;
+    if (chat_open && !(ct && (c == 16 || c == 31))) { chat_key(c, sh, ct); break; }
     if (c == 41) { con_open = !con_open; let_go(); dirty |= 2; break; }        /* the key under escape */
     if (con_open) { if (c == 1) { con_open = 0; dirty |= 2; } else con_key(c, sh, ct); break; }
     if (ct && c == 16) { quit = 1; break; }
     if (ct && c == 31) { cmd(runs_recording() ? "savepoint" : "save"); break; }
-    down[c] = 1; cmd_key(key_name(c, b), 1); break; }
+    down[c] = 1; cmd_key(key_name(c, b), 1); if (chat_open) let_go(); break; }
   case XCB_KEY_RELEASE: { int c = ((xcb_key_release_event_t *)ev)->detail - 8; if (c < 0 || (focus && hid_took(c))) break; if (c == 42 || c == 54) boost = 0; if (c >= 0 && down[c]) { down[c] = 0; cmd_key(key_name(c, b), 0); } break; }
   case XCB_BUTTON_PRESS: { xcb_button_press_event_t *p = (void *)ev; mouse_x = p->event_x; mouse_y = p->event_y;
     if (p->detail == 4 || p->detail == 5) { if (con_open) con_page(p->detail == 4 ? 3 : -3); else cmdf("zoom %g %g %g", p->detail == 4 ? 1.25 : 1 / 1.25, mouse_x, mouse_y); break; }
@@ -128,7 +129,7 @@ static void rt_loop(int trace)
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
     t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); keys = now(); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
     sea = rt_sea(); if (!moved && !(dirty & 2) && n >= most && !sea) { rest(30); continue; }
-    if (moved || n < most || sea || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
+    if (moved || n < most || sea || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); if (chat_open) chat_draw(o, win_w, win_h); } }
     wrote = now();
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
@@ -169,6 +170,7 @@ static void soft_loop(int trace, int till)
     memcpy(fb, scene, (size_t)win_w * win_h * 4); drawn = t;
     if (VAR(V_HUD)) hud_draw(fb, win_w, win_h, n);
     if (con_open) con_draw(fb, win_w, win_h);
+    if (chat_open) chat_draw(fb, win_w, win_h);
     present();
     if (trace) fprintf(stderr, "%.1f ms, %.1f drawing, %.1f of it pixels, sharpness -%d, %d new, %d patches, %d\n", (now() - t) * 1e3, render_ms, render_shade_ms, q, pending, render_patches, n);
   }

@@ -56,6 +56,7 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | u | sound off and on |
 | m m | measure between two places |
 | click, tab | select |
+| t | the chatbox: say something, to pathwire or to Claude |
 | \` (under escape) | the console |
 
 `walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
@@ -126,6 +127,20 @@ One thing can be made of others: `use slab 0 2ft 0` inside another `def` stands 
 
 [world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/mall.cfg](world/mall.cfg) has the National Mall in Washington: `goto us_capitol`, `goto lincoln_memorial`, `goto jefferson_memorial`, `goto ww2_memorial`, `goto vietnam_wall`, `goto washington_monument`. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
 
+## The chatbox
+
+`t` opens a brown box over the bottom of the picture: four lines of 79 big letters. Enter sends what you typed and leaves the box open for more. Escape sends it too and closes the box. Control and u wipes it, and up and down bring back what you said before.
+
+If it is a command it is done, the same as in the console, and what comes of it shows above the box. If it is not, it is for Claude: "make the pier longer", or "what is that tower?". A sentence that only begins like a command, such as "clear the trees", is not one.
+
+![The chatbox, and what was said before](doc/chatbox.jpg)
+
+Everything you say is also written on a sheet of white letter cardstock, in the same letters and with the date and time, which hangs in the air where you said it, facing you. Click it and press x to take it away. `undo` undoes what a command did, but not that you said it.
+
+* `say TEXT` in the console is the same without the box. All of the rest of the line is the text.
+* It goes into the run as a line that begins with `said` (see below), and so to GitHub with your next savepoint. Claude looks there for what the origin player said, with `tools/messages.sh`, does it, and sends a pull request. Only the origin player's words get there, and Claude acts on nobody else's.
+* `tools/messages.sh` prints what was said to Claude in every run on `main`, with when, where, and which way you were looking.
+
 ## What you place stays
 
 Whatever you add, move, change or delete is still so the next time, without saving. It is written a moment after each change, beside the world it was done to: `world/virginia.cfg` is never touched, and what you did to it is in `world/virginia.placed.cfg`, as commands. A newer `virginia.cfg` keeps your things.
@@ -148,7 +163,7 @@ While a run plays, escape or moving stops it and leaves you there, in the world 
 
     origin on
 
-in the console, once. It holds for that one clone and no other. From then on, there, every run is recorded and a red dot says so. When you close the window it is committed and pushed to `main`, and is part of the world. `savepoint NAME`, or control and s, does that without stopping. **Anyone who can see the repository can see where you went, when, and everything you wrote on things.**
+in the console, once. It holds for that one clone and no other. From then on, there, every run is recorded and a red dot says so. When you close the window it is committed and pushed to `main`, and is part of the world. `savepoint NAME`, or control and s, does that without stopping. **Anyone who can see the repository can see where you went, when, and everything you wrote on things or said in the chatbox.**
 
 * A run is `world/virginia.runs/DATE-TIME.run`: a time and a command on each line. Once finished it never changes, so two of them cannot collide. Moving all the time is some 20 kB a minute, a quarter of that in git; standing still is nothing.
 * `tools/share.sh` makes one commit with only the runs in it, on top of the newest `main`. Your branch, your files and your unpushed work are left alone, and it does not pull for you.
@@ -196,7 +211,8 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/runs.c    runs: record, play     tools/share.sh  and send them to GitHub
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
-    src/trees.c   where trees stand      src/con.c     console and labels
+    src/trees.c   where trees stand      src/con.c     console, labels, the chatbox on the screen
+    src/chat.c    what is said in it     tools/messages.sh  and what of that is for Claude
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
     src/sound.c   what you hear: pipewire
 

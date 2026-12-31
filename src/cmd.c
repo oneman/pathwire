@@ -57,6 +57,12 @@ static int split(char *s, char **argv)
   }
   return n;
 }
+int cmd_split(char *s, char **argv) { return split(s, argv); }
+char *cmd_end(char *s)                                                       /* where the first command in s ends: at a ; or a new line that is not inside quotes */
+{
+  int q = 0; for (; *s; s++) { if (*s == '\\' && s[1] == '"') { s++; continue; } if (*s == '"') q = !q; if ((*s == ';' && !q) || *s == '\n') break; }
+  return s;
+}
 static int number(const char *s, double *v) { char *e; *v = strtod(s, &e); return e > s && !*e; }
 
 /* "38.88" or 38d53m22sN: degrees as people write them. The text is kept, so nothing is lost. */
@@ -94,6 +100,8 @@ static int place(const char *s, double *la, double *lo, double *alt)
   *la = atof(x); *lo = atof(y); if (fabs(*la) > 90) return 0; if (alt) *alt = ground(*la, *lo, .01);
   return 1;
 }
+
+int cmd_place(const char *s) { double la, lo; return place(s, &la, &lo, NULL); }
 
 void mp_text(const mpf_t v, int places, char *out, size_t n)          /* decimals, no trailing zeros */
 {
@@ -531,7 +539,13 @@ CMD(revert)
   snprintf(b, sizeof b, "load \"%s\"", keep_name()); keep_now(0); keep_aside(); cmd(b);
 }
 CMD(clear) { (void)argc; (void)argv; wiped = 1; if (!depth) keep_clear(); if (nents) remember(); ents_clear(); changed(); }
-CMD(undo) { char *t; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; } t = undo_[--undo_n].t; keep_use(undo_[undo_n].of); quiet++; ents_clear(); run_text(t); quiet--; free(t); ents_work_out(); dirty = 1; con_print("undone"); }
+CMD(undo)
+{
+  char *t, *said; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; }
+  t = undo_[--undo_n].t; said = undo_[undo_n].of == keep_which() ? chat_cards() : strdup(""); keep_use(undo_[undo_n].of); quiet++; ents_clear(); run_text(t);
+  for (char *s = said, *e; (e = strchr(s, '\n')); s = e + 1) { char nm[48]; *e = 0; if (sscanf(s, "add %*s %47s", nm) == 1 && ent_find(nm) < 0) run_text(s); }      /* what has been said stays said */
+  quiet--; free(t); free(said); ents_work_out(); dirty = 1; con_print("undone");
+}
 /* ---- runs: see runs.c */
 CMD(runs) { (void)argc; (void)argv; runs_list(); }
 CMD(play) { int n = runs_find(argc > 1 ? argv[1] : NULL, 0); double v = 1; if (n < 0) return; if (argc > 2) v = atof(argv[2] + (*argv[2] == 'x')); stop(); runs_play(n, v > 0 ? v : 1); }
@@ -567,6 +581,9 @@ CMD(tryout)
   live = was; runs_want = wanted; stop(); free(px); con_print("%d frames, %d with holes (%d pixels); %.1f ms each, %.0f at worst, %d over 34; the eye never went more than %.2f of its height in one", n, bad, holes, sum / n, worst, late, jump);
 }
 CMD(quit) { (void)argc; (void)argv; quit = 1; }
+/* ---- talking: see chat.c */
+CMD(say) { (void)argc; (void)argv; con_print("say TEXT      a command, or anything else, for Claude to read. All of the line is the text, as it stands"); }      /* with a text cmd() sees to it */
+CMD(chat) { (void)argc; (void)argv; chat_open_(); }
 
 /* ---- keys ---- */
 typedef struct { char key[16]; char *line; int down; } Bind;
@@ -608,6 +625,7 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "runs", c_runs, "how the world got to be as it is, run by run" }, { "play", c_play, "[RUN [SPEED]]   show a run as it happened, the last one if you do not say" }, { "playdemo", c_play, "the same" }, { "stop", c_stop, "stand still; stop playing" },
   { "rewind", c_rewind, "RUN   the world as it was after that run, 0 before any" }, { "savepoint", c_savepoint, "[NAME]   the origin player: end this run here, send it off, and begin another" }, { "origin", c_origin, "[on|off]   be the player whose runs are the world" },
   { "eye", c_eye, "LAT LON UP[msl] DISTANCE|fly HEADING TILT   be there at once" }, { "includes", c_includes, "RUN   in a world's file: it has the runs up to that one in it" }, { "wait", c_wait, "[SECONDS]   let time go by at once, for scripts" },
+  { "chat", c_chat, "open the box to type in: a command, or anything you want of Claude" }, { "say", c_say, "TEXT   the same without the box, to the end of the line. It is dated, written on a sheet of cardstock and put in the run" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
 };
 #define NCMD (int)(sizeof CMDS / sizeof *CMDS)
@@ -624,6 +642,7 @@ CMD(shot)
     for (i = 0; i < was; i++) n = render(px, w, h, w, !i);
     shooting = 1; if (VAR(V_HUD)) hud_draw(px, w, h, n); shooting = 0;
     if (con_open) con_draw(px, w, h);
+    if (chat_open) chat_draw(px, w, h);
     if (png_write(p, px, w, h)) con_print("wrote %s", p); else con_print("cannot write %s", p);
     win_w = ow; win_h = oh; }
   free(px); dirty = 1;
@@ -643,8 +662,9 @@ static int takes_over(int argc, char **argv)
 
 void cmd(const char *line)
 {
-  char *b = strdup(line), *argv[MAXARG + 1]; int argc, i;
-  { char *s = b; int q = 0; for (; *s; s++) { if (*s == '\\' && s[1] == '"') { s++; continue; } if (*s == '"') q = !q; if ((*s == ';' && !q) || *s == '\n') { *s = 0; cmd(b); cmd(line + (s - b) + 1); free(b); return; } } }
+  char *b, *argv[MAXARG + 1]; int argc, i; { const char *s = line + strspn(line, " \t"); if (!making && !strncmp(s, "say ", 4) && s[strspn(s + 4, " ") + 4]) { size_t n = strcspn(s, "\n"); b = strndup(s + 4, n - 4); chat_say(b); free(b); if (s[n]) cmd(s + n + 1); return; } }
+  b = strdup(line);
+  { char *s = cmd_end(b); if (*s) { *s = 0; cmd(b); cmd(line + (s - b) + 1); free(b); return; } }
   argc = split(b, argv); if (!argc) { free(b); return; }
   if (making && strcmp(argv[0], "def")) { def_line(argc, argv, line); free(b); return; }
   if (*argv[0] == '+' || *argv[0] == '-') { for (i = 0; i < 12; i++) if (!strcmp(argv[0] + 1, HELD[i])) { held[i] = *argv[0] == '+'; free(b); return; } }
@@ -654,6 +674,13 @@ void cmd(const char *line)
   con_print("no command %s (try: help)", argv[0]); free(b);
 }
 
+int cmd_known(const char *n)                                                 /* 1 a command, 2 a variable, 3 one of + and - */
+{
+  int i; for (i = 0; i < NCMD; i++) if (!strcmp(CMDS[i].n, n)) return 1;
+  for (i = 0; i < NVAR; i++) if (!strcmp(vars[i].name, n)) return 2;
+  if (*n == '+' || *n == '-') for (i = 0; i < 12; i++) if (!strcmp(n + 1, HELD[i])) return 3;
+  return 0;
+}
 int cmd_holds(const char *key) { Bind *b = bind_of(key); return b && *b->line == '+'; }
 void cmd_key(const char *key, int down)
 {
@@ -713,7 +740,7 @@ int cmd_complete(const char *s, char *out, size_t n)
 void cmd_start(void)
 {
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
-    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
+    "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "t chat", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select",
     "pad1 fly", "pad2 goto .", "pad3 sun now", "pad4 select next", "pad5 +sink", "pad6 +rise", "pad10 goto shipyard 9km 20 55", "padleft sun -15m", "padright sun +15m", "padup +in", "paddown +out" };
   size_t i; const char *r = getenv("PATHWIRE");
