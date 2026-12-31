@@ -82,10 +82,64 @@ if [ -s "$t/a.cfg" ] && tail -n +2 "$t/a.cfg" >"$t/a" && tail -n +2 "$t/b.cfg" >
 ./pathwire --bare --batch --exec "save $t/v.cfg" >/dev/null; ./pathwire "$t/v.cfg" --batch --exec "save $t/w.cfg" >/dev/null
 if tail -n +2 "$t/v.cfg" >"$t/v" && tail -n +2 "$t/w.cfg" >"$t/w" && cmp "$t/v" "$t/w"; then echo "ok     and so is the whole first world"; else echo "WRONG  save and load of virginia"; diff "$t/v" "$t/w" | head; bad=1; fi
 want "the interstate is loud from its verge" "goto 37.3013 -76.68507 5m; listen $t/s1.wav 1; listen" "road       7"
+want "surf is loud at the pier at Duck"     "eye 36.1838 -75.7517 1.7 fly 70 85; listen $t/s4.wav 2; listen" "surf       6"
 want "crickets on a night in July"         "sun 2026-07-15 23:30; goto 37.26 -76.75 3m; listen $t/s2.wav 1; listen" "crickets"
 said
 if [ "$(head -c 12 "$t/s1.wav" | tail -c 4) $(wc -c <"$t/s1.wav")" = "WAVE 192044" ]; then echo "ok     and there is a recording of it"; else echo "WRONG  the recording"; bad=1; fi
 if ./pathwire --bare --batch --exec "goto 37.3 -76.7 8000km; listen $t/s3.wav 1; listen" | grep -q " dB"; then echo "WRONG  a sound in space"; bad=1; else echo "ok     space is silent"; fi
+
+# the chatbox. say takes the rest of its line, so what follows is on a new one
+nl='
+'; r="$here; goto 37.2341 -76.7826 2m$nl"
+want "what is said is on white cardstock"  "${r}say make it longer; \"please\"${nl}info said_1" 'text = make it longer;|"please"|| 20'
+want "a command that is said is done"      "${r}say copy r1 r9 serial=9; turn r9 5${nl}info r9" 'serial = 9'
+want "undo does not unsay it"              "${r}say del r1${nl}undo${nl}list said" 'said_1'
+want "but undoes what it did"              "${r}say del r1${nl}undo${nl}info r1" 'top drawer'
+said
+told() { ./pathwire --bare --batch --exec "goto 37.2341 -76.7826 10m; add ruler r1; add ruler r2$nl$1" 2>&1 | grep -c "that is no command"; }
+got=$(told "$(sed 's/^/say /' <<'END'
+clear the trees
+move it over there
+put a lighthouse at the end of the pier
+add a tree
+set the sun to noon
+go to jamestown
+goto the john smith statue
+look at that
+help me find the statue
+play some music
+save this for later
+time to go home
+undo; and then paint r1 red
+turn r1 around
+make it longer
+hello
+END
+)"); if [ "$got" = 16 ]; then echo "ok     sentences are for Claude, even those that begin with a command"; else echo "WRONG  of 16 sentences $got were for Claude"; bad=1; fi
+got=$(told "$(sed 's/^/say /' <<'END'
+goto jamestown
+goto 37d14mN 76d46mW 300m 20 60
+goto shipyard 2km 20 65; look 30
+add billboard b1 text="James City County|founded 1634"
+add cardstock yaw=view color=red
+def slab "a slab"; box 0 0 0 2ft 1ft 1in steel; }; add slab s1; move s1 1ft 0
+set r1 serial 43
+set r1 color=red note="top; drawer"
+move r1 0 1/64in
+link shipyard us_capitol "the drive"
+sun 2026-06-21 17:30
+sun +1h
+sun now
+sun rate 60
+fov 70
+set wind 12
+help goto
+dist r1 r2
+array r2 4 0 6in
+walk
+undo
+END
+)"); if [ "$got" = 0 ]; then echo "ok     and commands are not"; else echo "WRONG  $got commands were taken for something else"; bad=1; fi
 
 # runs: what was done in one is so the next time. Each world here has only its own
 for w in 1 2 3 4; do printf 'clear\n%s\nadd ruler r lat=37.2342 lon=-76.7826\n' "$table" >"$t/r$w.cfg"; done; mkdir "$t/r4.runs"
@@ -95,6 +149,8 @@ rec "$t/r1.cfg" 'add letter p text="a; b" on=table lat=37.2341 lon=-76.7826; def
 rec "$t/r2.cfg" 'add letter p lat=1 lon=1; wait .2; clear; add letter q lat=2 lon=2; wait .2; undo; undo; del r' &
 rec "$t/r3.cfg" "add letter p lat=1 lon=1; wait .2; save $t/r3.cfg; add letter q lat=2 lon=2" &
 wait; rec "$t/r1.cfg" 'add letter later lat=1 lon=1; set p text=; goto 5 6 7km 80 10'
+rec "$t/r1.cfg" "echo${nl}say make it longer, and \"paint\" it${nl}say goto 5 6 7km 80 10$nl"
+if [ "$(sed -n 's/^[0-9.]* \(said.*\) "20.*EST" /\1 /p;s/^[0-9.]* \(said.*\) "20.*EDT" /\1 /p' "$(ls "$t"/r1.runs/*.run | tail -1)" | tr '\n' ,)" = 'said claude "make it longer, and \"paint\" it" said_1,said command "goto 5 6 7km 80 10" said_2,' ]; then echo "ok     what is said is in the run, and who it is for"; else echo "WRONG  what was said"; cat "$(ls "$t"/r1.runs/*.run | tail -1)"; bad=1; fi
 want "a run is so the next time"           'info p' 'on = table' "$t/r1.cfg"
 want "with the new kind of thing in it"    'info s' 'note = x' "$t/r1.cfg"
 want "and what it took away"               'info r' 'there is no r' "$t/r1.cfg"
@@ -110,18 +166,20 @@ want "two of one name: both stay"          'info r_2' 'color = red' "$t/r4.cfg"
 want "and what fits no more is left out"   'list' '1 thing done in earlier runs no longer fits' "$t/r4.cfg"
 said
 if grep -q '^goto 5 6 7000m 80 10' "$t/r1e.cfg"; then echo "ok     where a run ended is where the next begins"; else echo "WRONG  the last savepoint"; tail -1 "$t/r1e.cfg"; bad=1; fi
-if [ -d "$t/w1.runs" ] || [ "$(ls "$t"/r1.runs/*.run | wc -l) $(ls "$t"/r1.runs | wc -l)" != "2 2" ]; then echo "WRONG  runs nobody asked for, or not finished"; bad=1; else echo "ok     and nothing is recorded that was not to be"; fi
+if [ -d "$t/w1.runs" ] || [ "$(ls "$t"/r1.runs/*.run | wc -l) $(ls "$t"/r1.runs | wc -l)" != "3 3" ]; then echo "WRONG  runs nobody asked for, or not finished"; bad=1; else echo "ok     and nothing is recorded that was not to be"; fi
 
 # and how they get to GitHub: a clone with work of its own in it, and a remote that has moved on
-( g="git -c user.name=me -c user.email=me@x -c init.defaultBranch=main"; mkdir "$t/up" "$t/up/world" "$t/up/tools" && cp tools/share.sh "$t/up/tools" && cd "$t/up" && $g init -q && echo clear >world/a.cfg && echo 'world/*.runs/' >.gitignore && $g add -A && $g commit -qm one || exit
+( g="git -c user.name=me -c user.email=me@x -c init.defaultBranch=main"; mkdir "$t/up" "$t/up/world" "$t/up/tools" && cp tools/share.sh tools/messages.sh "$t/up/tools" && cd "$t/up" && $g init -q && echo clear >world/a.cfg && echo 'world/*.runs/' >.gitignore && $g add -A && $g commit -qm one || exit
   $g clone -q --bare . ../hub.git && $g clone -q ../hub.git ../here && $g clone -q ../hub.git ../other && cd ../here || exit          # never go on in the wrong place
   $g config user.name me; $g config user.email me@x; mkdir world/a.runs world/own.runs
-  printf '0 eye 1 2 3 fly 4 5\n61 add letter p lat=1 lon=1\n' | tee world/a.runs/1.run >world/own.runs/1.run; echo mine >>world/a.cfg; $g commit -qam private; echo half >>.gitignore
+  printf '0 eye 1 2 3 fly 4 5\n61 add letter p lat=1 lon=1\n62 said claude "a \\"b\\"; c" "2026-01-01 00:00:00 EST" said_1\n' | tee world/a.runs/1.run >world/own.runs/1.run; echo mine >>world/a.cfg; $g commit -qam private; echo half >>.gitignore
   sh tools/share.sh; [ "$(git -C ../hub.git log --format=%s main)" = one ] || echo BAD sent without being the origin; $g config pathwire.origin true
   (cd ../other && echo more >new && $g add new && $g commit -qm two && $g push -q origin HEAD:main); sh tools/share.sh; sh tools/share.sh
-  [ "$(git -C ../hub.git log --format=%s main | tr '\n' ,)" = "Played 1 min in a, 1 change,two,one," ] || echo BAD log; [ "$(git -C ../hub.git ls-tree -r --name-only main | tr '\n' ,)" = ".gitignore,new,tools/share.sh,world/a.cfg,world/a.runs/1.run," ] || echo BAD tree
+  [ "$(git -C ../hub.git log --format=%s main | tr '\n' ,)" = "Played 1 min in a, 1 change, 1 for Claude,two,one," ] || echo BAD log; [ "$(git -C ../hub.git ls-tree -r --name-only main | tr '\n' ,)" = ".gitignore,new,tools/messages.sh,tools/share.sh,world/a.cfg,world/a.runs/1.run," ] || echo BAD tree
   [ "$(git status --short) $(git log --format=%s -1)" = " M .gitignore private" ] || echo BAD here; git stash -q; $g pull -q --no-rebase --no-edit && [ -f new ] || echo BAD pull
+  (cd ../other && $g pull -q && printf '9 said claude "not me" x y\n' >world/a.runs/2.run && echo >>new && $g add -f new world && $g commit -qm three && $g push -q origin HEAD:main); m=$(sh tools/messages.sh)
+  case "$m" in *'a "b"; c'*"LEFT OUT  world/a.runs/2.run"*) ;; *) echo "BAD messages: $m" ;; esac; case "$m" in *"not me"*) echo BAD who said it ;; esac
 ) >"$t/share" 2>&1
-if grep -q "1 change" "$t/share" && ! grep -q BAD "$t/share"; then echo "ok     a finished run goes to main by itself, and nothing else does"; else echo "WRONG  sharing a run"; cat "$t/share"; bad=1; fi
+if grep -q "1 change" "$t/share" && ! grep -q BAD "$t/share"; then echo "ok     a finished run goes to main by itself, and nothing else does; Claude reads what was said in it, and from nobody else"; else echo "WRONG  sharing a run"; cat "$t/share"; bad=1; fi
 want "a flight all over with no holes in the ground" "tryout" " 0 with holes"
 exit $bad

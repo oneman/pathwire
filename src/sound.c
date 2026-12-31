@@ -2,7 +2,7 @@
  *
  * sound_hear() looks round the eye a few times a second and works out how loud each kind of thing is there, in decibels
  * as a meter would show them, and from which side: wind in the ears, leaves, water at a shore, traffic, crickets on a
- * warm night, and things with sound= on them. Loudness falls with distance, and with height the air to carry it runs out,
+ * warm night, every wave that breaks on a beach by the open sea as it is drawn, and things with sound= on them. Loudness falls with distance, and with height the air to carry it runs out,
  * so space is silent. sound_make() turns that into samples; there are no recordings.
  */
 #include <math.h>
@@ -14,9 +14,9 @@
 #include "pw.h"
 
 #define RATE 48000
-enum { WIND, LEAVES, WATER, ROAD, CRICKETS, HUM, KINDS };
-static const char *const KIND[KINDS] = { "wind", "leaves", "water", "road", "crickets", "hum" };
-static _Atomic float want[KINDS][2], far_off, volume;                        /* power on the left and right, 1 = full scale; far_off: how far the traffic is */
+enum { WIND, LEAVES, WATER, ROAD, CRICKETS, HUM, SURF, FOAM, KINDS };
+static const char *const KIND[KINDS] = { "wind", "leaves", "water", "road", "crickets", "hum", "surf", "foam" };
+static _Atomic float want[KINDS][2], far_off, surf_off, volume;                        /* power on the left and right, 1 = full scale; far_off: how far the traffic is */
 
 /* ---- how loud, and where from ---- */
 static double pw_sum[KINDS][2];
@@ -27,6 +27,46 @@ static void heard(int k, double power, double az)                            /* 
 static double lit(double from, double to, double x) { x = clampd((x - from) / (to - from), 0, 1); return x * x * (3 - 2 * x); }
 static double reach(double d, double l) { return exp(-d / l); }              /* what the air swallows on the way */
 double sound_db[KINDS];
+
+/* ---- surf: the same waves as in world.comp, worked out the same way, so that you hear the ones you see ---- */
+static uint32_t mixu(uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+static double cell(uint32_t x, uint32_t y) { return (mixu(x * 0x9E3779B1u ^ mixu(y + 0x85EBCA6Bu)) >> 8) / 16777216.; }
+static double noise(double x, double y, double k)                            /* k: cells to a metre */
+{
+  k = floor(k * 65536 + .5) / 65536; x *= k; y *= k; double u = x - floor(x), v = y - floor(y), a, b; uint32_t i = (uint32_t)(int64_t)floor(x), j = (uint32_t)(int64_t)floor(y); u *= u * (3 - 2 * u); v *= v * (3 - 2 * v);
+  a = cell(i, j); a += (cell(i + 1, j) - a) * u; b = cell(i, j + 1); b += (cell(i + 1, j + 1) - b) * u; return a + (b - a) * v;
+}
+#define TW 9.                                                                /* seconds from one wave to the next */
+static int to_shore(double *la, double *lo, double kx, double ky, double *ox, double *oy)      /* from near the water to its edge; which way is out */
+{
+  int i; for (i = 0; i < 4; i++) {
+    double d = shore_at(*la, *lo), a = (shore_at(*la, *lo + 12 / kx) - shore_at(*la, *lo - 12 / kx)) / 24, b = (shore_at(*la + 12 / ky, *lo) - shore_at(*la - 12 / ky, *lo)) / 24, g = hypot(a, b); if (g < .2 || d < -39.5) return 0;
+    *ox = a / g; *oy = b / g; *la -= *oy * d / ky; *lo -= *ox * d / kx;
+  }
+  return 1;
+}
+/* how loud the breakers are from here. h: how high the ear is over the sea */
+static void hear_surf(double la, double lo, double h)
+{
+  static const double R[] = { 0, 60, 140, 300, 600, 1200, 2400 }; double kx = m_per_lon(la), ky = m_per_lat(la), pa = 0, po = 0, ox = 0, oy = 0, best = 1e9, along, near = 1e9; int i, j, k, m;
+  if (!(VAR(V_SEA) > 0 && VAR(V_SWELL) > 0) || h > 3000) return;
+  for (i = 0; i < 7; i++) for (j = 0; j < (i ? 16 : 1); j++) { double a = (j + (i & 1) * .5) * 22.5 * RAD, y = la + R[i] * cos(a) / ky, x = lo + R[i] * sin(a) / kx, d = shore_at(y, x); if (d > -39 && d < 1400 && R[i] + fabs(d) < best) { best = R[i] + fabs(d); pa = y; po = x; } }
+  if (best > 1e8 || !to_shore(&pa, &po, kx, ky, &ox, &oy)) return;
+  for (i = 0; i < 2; i++) { along = (lo - po) * kx * -oy + (la - pa) * ky * ox; po += -oy * along / kx; pa += ox * along / ky; if (!to_shore(&pa, &po, kx, ky, &ox, &oy)) return; }       /* the place on the beach right across from here */
+  for (k = -13; k <= 13; k++) {                                              /* along the beach both ways, in longer and longer stretches */
+    double s = (k < 0 ? -1 : 1) * 14 * (pow(1.45, abs(k)) - 1) / .45, len = 14 * pow(1.45, abs(k)), x0 = (po - lo) * kx - oy * s, y0 = (pa - la) * ky + ox * s, first = ceil(sea_time / TW - .4);
+    for (m = 0; m < 9; m++) {                                                /* every wave on its way in */
+      double n = first + m, d = 40, bend = 0, X = 0, Y = 0, q, H, dep, b, x = 0, y = 0, r2, p, az, a; for (j = 0; j < 5; j++) {
+        x = x0 + ox * d; y = y0 + oy * d; X = (lo + x / kx) * 88000; Y = (la + y / ky) * 111000; bend = noise(X, Y, 1 / 230.) - .5; q = clampd(d / 300, 0, 1); q = (n - bend * .8 * q * q * (3 - 2 * q)) * TW - sea_time; d = q > 0 ? pow(q / 1.515, 1.5) : 0; }
+      if (d > 700) break;
+      dep = fmax(.1 * pow(d, .6667) - .8 * exp(-(d - 150 - bend * 50) * (d - 150 - bend * 50) / 2000), .03); a = VAR(V_SWELL) * (.25 + 1.5 * noise(X + n * 911, Y - n * 577, 1 / 140.)) * (.85 + .25 * sin(n * .9)); H = a * clampd(pow(5 / dep, .25), .9, 1.7);
+      b = lit(.95, 1.35, H / (.62 * dep)); H = fmin(H, .62 * dep); r2 = x * x + y * y + h * h; if (r2 < 9) r2 = 9; az = atan2(x, y) / RAD - cam.az; p = len / fmax(r2, len * len / 12);
+      if (b > 0 && d > 0) { double g = b * H * H * (.35 + 14 * b * (1 - b)) + .9 * a * exp(-(d - 6) * (d - 6) / 14); heard(SURF, pow(10, 8.0) * g * p * reach(sqrt(r2), 1500), az); if (b > .3 && r2 < near) near = r2; }       /* loudest as it goes over, and as it falls on the sand */
+      heard(FOAM, pow(10, 6.3) * (b * H + (d < 2 ? .5 * sqrt(VAR(V_SWELL)) * exp(-(sea_time / TW - n) * TW / 1.6) : 0)) * p * reach(sqrt(r2), 160), az);
+    }
+  }
+  atomic_store_explicit(&surf_off, sqrt(near), memory_order_relaxed);
+}
 void sound_hear(double dt)
 {
   static double since; static V3 was; static int warm; double la = view.eyelat, lo = view.eyelon, h, air, speed = 0, wind = VAR(V_WIND), night, far = 1e9; int i, j, k;
@@ -36,6 +76,7 @@ void sound_hear(double dt)
   was = view.eyed; warm = 1; since = 0; memset(pw_sum, 0, sizeof pw_sum); night = 1 - lit(-9, 0, view.sunel);
   wind *= pow(clampd(h, .5, 500) / 10, .16);                                 /* it blows harder higher up */
   heard(WIND, pow(10, 1.6) * pow(hypot(wind, fmin(speed, 35)), 2.6), 999);
+  hear_surf(la, lo, fmax(view.eyealt, .5));
   if (h < 3000) {
     static const double R[6] = { 6, 18, 50, 140, 400, 1100 }; double kx = m_per_lon(la), ky = m_per_lat(la), shore[6][16]; int wood[6][16];
     for (i = 0; i < 6; i++) for (j = 0; j < 16; j++) {
@@ -67,8 +108,9 @@ void sound_hear(double dt)
     }
   }
   for (k = 0; k < KINDS; k++) {
-    double p = (pw_sum[k][0] + pw_sum[k][1]) * air, db = p > 0 ? 10 * log10(p) : -99, q = p > 0 ? pow(10, (-14 + (db - 75) * .55) / 10) * lit(2, 14, db) / (pw_sum[k][0] + pw_sum[k][1]) : 0;    /* 75 dB is loud here, and what is quiet is brought up a little, as ears do */
-    sound_db[k] = db; for (j = 0; j < 2; j++) atomic_store_explicit(&want[k][j], pw_sum[k][j] * q, memory_order_relaxed);
+    static double slow[KINDS]; double p = (pw_sum[k][0] + pw_sum[k][1]) * air, db; if (k < SURF || p > slow[k] * 6 || p < slow[k] / 12) slow[k] = p; else slow[k] += (p - slow[k]) * .01;      /* what comes in waves keeps its ups and downs */
+    db = p > 0 ? 10 * log10(slow[k]) : -99; double q = p > 0 ? pow(10, (-14 + (db - 75) * .55) / 10) * lit(2, 14, db) * air / slow[k] : 0;    /* 75 dB is loud here, and what is quiet is brought up a little, as ears do */
+    sound_db[k] = p > 0 ? 10 * log10(p) : -99; for (j = 0; j < 2; j++) atomic_store_explicit(&want[k][j], pw_sum[k][j] * q, memory_order_relaxed);
   }
   atomic_store_explicit(&far_off, far, memory_order_relaxed); atomic_store_explicit(&volume, VAR(V_SOUND), memory_order_relaxed);
 }
@@ -81,16 +123,16 @@ typedef struct { float lo, bd; } Svf;                                        /* 
 static inline float svf(Svf *f, float x, float g, float k) { float hi = x - f->lo - k * f->bd; f->bd += g * hi; f->lo += g * f->bd; return f->lo; }
 typedef struct { float at, to, left; } Drift;                                /* wanders slowly between 0 and 1 */
 static inline float drift(Drift *d, float dt, float every) { if ((d->left -= dt) <= 0) { d->to = chance(); d->left = every * (.4f + 1.2f * chance()); } return d->at += (d->to - d->at) * fminf(dt * 2.5f / every, 1); }
-static struct { float g[KINDS][2], vol, gust, quick, lap[2], t; Svf w[2], w2[2], lv[2], lw[2], ls[2], ll[2], lm[2], r1[2], r2[2], r3[2]; Drift gusts, flutter, lapd[2]; double hum;
+static struct { float g[KINDS][2], vol, gust, quick, lap[2], t; Svf w[2], w2[2], lv[2], lw[2], ls[2], ll[2], lm[2], su[2], sv[2], sw[2], fo[2], fp[2], r1[2], r2[2], r3[2]; Drift gusts, flutter, lapd[2], churn[2]; float ch[2], pop[2]; double hum;
   struct { float ph, f, a, d, l, r; } bub[24]; struct { float x, v, d, on; Svf f, s; } car[6]; struct { float ph, f, t, rate, pan; int n; } cr[5]; } S;
 void sound_make(float *o, int n)
 {
-  int i, j, c, k; float dt = 1.f / RATE, to[KINDS][2], vol = atomic_load_explicit(&volume, memory_order_relaxed), away = atomic_load_explicit(&far_off, memory_order_relaxed), cut = 2 * sinf(PI * clampd(4500 / (1 + away / 120), 250, 4500) / RATE);
+  int i, j, c, k; float dt = 1.f / RATE, to[KINDS][2], vol = atomic_load_explicit(&volume, memory_order_relaxed), away = atomic_load_explicit(&far_off, memory_order_relaxed), cut = 2 * sinf(PI * clampd(4500 / (1 + away / 120), 250, 4500) / RATE), roar = 2 * sinf(PI * clampd(1500 / (1 + atomic_load_explicit(&surf_off, memory_order_relaxed) / 260), 180, 1500) / RATE);
   for (k = 0; k < KINDS; k++) for (c = 0; c < 2; c++) to[k][c] = sqrtf(atomic_load_explicit(&want[k][c], memory_order_relaxed));
   for (i = 0; i < n; i++, o += 2) {
     float m[2] = { 0, 0 };
     if (!(i & 31)) {                                                         /* what changes slowly, 1500 times a second */
-      float e = 32 * dt; S.gust = drift(&S.gusts, e, 2.8f); S.quick = drift(&S.flutter, e, .25f); for (c = 0; c < 2; c++) S.lap[c] = drift(&S.lapd[c], e, .8f);
+      float e = 32 * dt; S.gust = drift(&S.gusts, e, 2.8f); S.quick = drift(&S.flutter, e, .25f); for (c = 0; c < 2; c++) { S.lap[c] = drift(&S.lapd[c], e, .8f); S.ch[c] = drift(&S.churn[c], e, .12f); }
       for (k = 0; k < KINDS; k++) for (c = 0; c < 2; c++) S.g[k][c] += (to[k][c] - S.g[k][c]) * .012f;
       S.vol += (vol - S.vol) * .02f;
     }
@@ -100,6 +142,12 @@ void sound_make(float *o, int n)
       for (c = 0; c < 2; c++) { float s = S.lap[c]; svf(&S.ll[c], white(), .05f + .09f * s, .9f); m[c] += S.g[WATER][c] * (.1f + 1.9f * s * s) * 4.6f * svf(&S.lm[c], S.ll[c].bd + .4f * S.ll[c].lo, .07f + .10f * s, 1.3f); }
       if (chance() < 45 * dt * (.15f + 2.2f * S.lap[0] * S.lap[0])) for (j = 0; j < 24; j++) if (S.bub[j].a < 1e-3f) { float q = chance(), p = chance(); S.bub[j].f = 350 + 2300 * q * q; S.bub[j].a = .9f + 5 * (1 - q) * chance(); S.bub[j].d = 1 - (22 + 90 * q) * dt; S.bub[j].l = 1 - p; S.bub[j].r = p; S.bub[j].ph = 0; break; }     /* air caught under a wave rings as it comes up */
       for (j = 0; j < 24; j++) if (S.bub[j].a >= 1e-3f) { float v = sinf(S.bub[j].ph) * S.bub[j].a; S.bub[j].ph += 2 * PI * S.bub[j].f * dt; S.bub[j].f *= 1 + 5 * dt; S.bub[j].a *= S.bub[j].d; m[0] += v * S.bub[j].l * S.g[WATER][0]; m[1] += v * S.bub[j].r * S.g[WATER][1]; }
+    }
+    if (S.g[SURF][0] + S.g[SURF][1] > 1e-5f) for (c = 0; c < 2; c++) {       /* a wave going over: a rumble under a roar, and the roar is what the distance takes */
+      float x = white(); svf(&S.sw[c], x, .014f, 1.1f); svf(&S.su[c], x, roar, 1.2f); m[c] += S.g[SURF][c] * (.7f + .6f * S.ch[c]) * (7.5f * S.sw[c].lo + 1.35f / sqrtf(roar) * svf(&S.sv[c], S.su[c].bd, roar * 1.4f, 1.2f));
+    }
+    if (S.g[FOAM][0] + S.g[FOAM][1] > 1e-5f) for (c = 0; c < 2; c++) {       /* and thousands of small bubbles giving out */
+      if (chance() < 900 * dt) S.pop[c] += 5 * white(); S.pop[c] *= .8f; svf(&S.fo[c], white() + S.pop[c], .62f, 1.2f); m[c] += S.g[FOAM][c] * 1.5f * S.fo[c].bd;
     }
     if (S.g[ROAD][0] + S.g[ROAD][1] > 1e-5f) {
       float near = away < 200 ? 1 - away / 200 : 0, base = 1 - .7f * near, tyre = fminf(cut, .13f), up = 1.95f / sqrtf(tyre);
@@ -126,7 +174,8 @@ void sound_make(float *o, int n)
 int sound_wav(const char *path, double secs)                                 /* the same, into a file */
 {
   int n = secs * RATE, i; float *b = malloc((size_t)n * 8 + 8); int16_t *s = malloc((size_t)n * 4 + 4); FILE *f; uint32_t h[11] = { 0x46464952, 36 + n * 4u, 0x45564157, 0x20746d66, 16, 2u << 16 | 1, RATE, RATE * 4, 16u << 16 | 4, 0x61746164, n * 4u };
-  sound_make(b, n < RATE ? n : RATE); sound_make(b, n); for (i = 0; i < 2 * n; i++) s[i] = lrintf(clampd(b[i], -1, 1) * 32767);
+  sound_make(b, n < RATE ? n : RATE); for (i = 0; i < n; i += RATE / 10) { sound_make(b + 2 * i, n - i < RATE / 10 ? n - i : RATE / 10); if (VAR(V_SEA) > 0) { sea_time += .1 * VAR(V_SEA); sound_hear(.1); } }      /* the waves go on */
+  for (i = 0; i < 2 * n; i++) s[i] = lrintf(clampd(b[i], -1, 1) * 32767);
   f = fopen(path, "wb"); i = f && fwrite(h, 44, 1, f) == 1 && (!n || fwrite(s, (size_t)n * 4, 1, f) == 1); if (f && fclose(f)) i = 0;
   free(b); free(s); return i;
 }

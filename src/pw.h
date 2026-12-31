@@ -104,7 +104,7 @@ int    deck_top(double lat, double lon, double *h, V3 *n);   /* how high the top
 extern Slab *slabs; extern int nslabs; extern Bridge *bridges; extern int nbridges; extern Node *slab_nodes; extern int *slab_order;
 int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
-double water_at(double lat, double lon, double res);   /* 0..1 */
+double shore_at(double lat, double lon);  double water_at(double lat, double lon, double res);   /* 0..1 */
 int    cover_at(double lat, double lon, double res);
 int    surveyed(double lat, double lon);
 float  noise2(double x, double y);                     /* 0..1, smooth, one bump a unit; in render.c */
@@ -243,6 +243,7 @@ void runs_tick(double dt);  void runs_look(void);  void runs_end(void);
 int  runs_recording(void);  int runs_playing(void);  int runs_say(char *out, size_t n);
 int  runs_find(const char *s, int zero);  void runs_list(void);
 void runs_play(int n, double speed);  void runs_frame(double dt);  void runs_stop(void);
+int  runs_said(const char *to, const char *text, const char *when, const char *card);    /* 1: it is in the run, and goes to GitHub with it */
 void runs_rewind(int n);  void runs_savepoint(const char *name);  void runs_origin(const char *s);
 
 /* ---- guide.c: a thing that leads you somewhere ---- */
@@ -253,19 +254,30 @@ int  guide_leading(void);  int guide_riding(void); /* which entity is leading, -
 int  guide_say(char *out, size_t n);               /* where to, and how far */
 void guide_ride(int on);
 
+/* ---- chat.c: what you type in the box at the bottom, t: commands, and all else is for Claude ---- */
+extern int chat_open;
+void chat_open_(void);  void chat_say(const char *text);
+int  chat_fits(const char *text);                  /* is this something pathwire can do as it stands? */
+double chat_near(double near);                     /* how near the eye has to see, so as to see a sheet that hangs in front of it */
+char *chat_cards(void);                            /* everything said that is in the world, as the commands that put it there */
+void chat_key(int sc, int shift, int ctrl);  void chat_draw(uint32_t *fb, int w, int h);     /* these two are in con.c, with the letters */
+
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, V_SEA, V_SWELL, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, V_SEA, V_SWELL, V_INVERT, V_POINTER, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
 #define VAR(i) (vars[i].v)
-extern double world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
+extern double sea_time, world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
 extern int quit, dirty;
 extern double mouse_x, mouse_y; extern int win_w, win_h;
 void cmd_start(void);
 void cmd(const char *line);             /* run one line, as if typed */
 void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int  cmd_split(char *s, char **argv);   /* into words, 420 at most; it writes over s */
+char *cmd_end(char *s);
+int  cmd_known(const char *name);  int cmd_place(const char *s);      /* is there a command, or a place, called that? */
 int  cmd_file(const char *path);
 void cmd_text(const char *text);        /* many lines, as if from a file */
 double eye_up(const char *s, double lat, double lon);
@@ -275,6 +287,8 @@ void cmd_key(const char *key, int down);
 int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */
 void cmd_frame(double dt);
 void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
+double run_secs(void);                  /* since pathwire was started */
+void pointer_draw(uint32_t *px, int w, int h);      /* where the mouse is: ours, as the screen's own is hidden over the picture */
 void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
 extern int boost;                       /* shift is held: go faster */
 int  cmd_complete(const char *s, char *out, size_t n);
@@ -282,7 +296,7 @@ void world_text(char **out, size_t *n);
 void word_write(FILE *f, const char *s);           /* quoted if it has to be */
 void ent_write(FILE *f, const Ent *e);             /* the line that makes it again */
 void mp_text(const mpf_t v, int places, char *out, size_t n);
-extern int con_open;
+extern int con_open, con_mute;          /* con_mute: say nothing */
 void con_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */
 void con_page(int d);

@@ -19,6 +19,7 @@ ifeq ($(shell pkg-config --exists libpipewire-0.3 && echo yes),yes)
 obj/sound.o: FLAGS += -DPW_PIPEWIRE $$(pkg-config --cflags libpipewire-0.3)
 LIBS += $$(pkg-config --libs libpipewire-0.3)
 endif
+OBJ += chat.o
 SHADERS = TRACE TIME SMOOTH MIX HOLD SHOW LUTS
 
 pathwire: $(OBJ:%=obj/%)
