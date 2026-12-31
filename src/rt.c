@@ -502,16 +502,22 @@ static void grow_job(int k, int th)
   }
   w->used = 1;
 }
+static unsigned wood_at(int x, int y) { return (x * 73856093u ^ y * 19349663u) >> 5 & (NWOOD - 1); }
 static void find_woods(void)
 {
   int i, k, n, again = wood_ents != ents_version; Wood *w; nwoods = ngrow = 0; if (!VAR(V_TREES)) return;
   if (!kinds[0].ntri) {
     GCell g[6]; trees_start(); for (k = 0; k < 6; k++) { Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
       g[k].verts = MEM_AT(s->m); g[k].tris = g[k].verts + nv + ((z.accelerationStructureSize + 255) & ~(VkDeviceSize)255); send(MEM_BUF(s->m), s->m.off, v, n * 36); send(MEM_BUF(s->m), s->m.off + (g[k].tris - g[k].verts), t, n * 4); tri_geo(&j, g[k].verts, 3 * n, 0, n); s->addr = tree_new(&j, &z, MEM_BUF(s->m), s->m.off + nv, &s->as); } put(&m_kinds, g, sizeof g); }
-  if (nwood > NWOOD / 2) { for (i = 0; i < NWOOD; i++) if (wood[i]) { free(wood[i]->t); free(wood[i]->m); free(wood[i]); wood[i] = NULL; } nwood = 0; }
+  if (nwood > NWOOD / 2) {                                                   /* those not seen for longest go. The others stay: to grow them all again in one frame is a hitch */
+    static Wood *keep[NWOOD]; int age[2] = { 600, 2 }, m = 0; for (k = 0; k < 2; k++) { for (m = i = 0; i < NWOOD; i++) m += wood[i] && frame - wood[i]->seen <= age[k]; if (m < NWOOD / 3) break; }
+    if (k == 2) k = 1;
+    for (m = i = 0; i < NWOOD; i++) { if ((w = wood[i])) { if (frame - w->seen <= age[k]) keep[m++] = w; else { free(w->t); free(w->m); free(w); } } wood[i] = NULL; }
+    for (nwood = m, i = 0; i < m; i++) { unsigned h = wood_at(keep[i]->ix, keep[i]->iy); while (wood[h]) h = (h + 1) & (NWOOD - 1); wood[h] = keep[i]; }
+  }
   if (again) { wood_ents = ents_version; for (i = 0; i < NWOOD; i++) if (wood[i]) wood[i]->live = -1; }
   for (i = 0; i < nshow; i++) if (show[i]->lev >= TREELEV) {
-    int s = show[i]->lev - TREELEV, x = show[i]->ix >> s, y = show[i]->iy >> s; unsigned h = (x * 73856093u ^ y * 19349663u) >> 5 & (NWOOD - 1); while ((w = wood[h]) && (w->ix != x || w->iy != y)) h = (h + 1) & (NWOOD - 1);
+    int s = show[i]->lev - TREELEV, x = show[i]->ix >> s, y = show[i]->iy >> s; unsigned h = wood_at(x, y); while ((w = wood[h]) && (w->ix != x || w->iy != y)) h = (h + 1) & (NWOOD - 1);
     if (!w) { w = wood[h] = calloc(1, sizeof *w); w->ix = x; w->iy = y; w->live = -1; nwood++; } if (w->seen == frame) continue; w->seen = frame; if (w->live < 0) grow[ngrow++] = w; if (nwoods < MAXSLOT) woods[nwoods++] = w;
   }
   parallel(ngrow, grow_job);
