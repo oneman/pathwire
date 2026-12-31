@@ -214,10 +214,10 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
     src/touch.c   what lies on what      src/keep.c    what you place stays
     src/runs.c    runs: record, play     tools/share.sh  and send them to GitHub
+    src/chat.c    the chatbox            tools/messages.sh  what was said in it to Claude
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
-    src/trees.c   where trees stand      src/con.c     console, labels, the chatbox on the screen
-    src/chat.c    what is said in it     tools/messages.sh  and what of that is for Claude
+    src/trees.c   where trees stand      src/con.c     console and labels
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
     src/sound.c   what you hear: pipewire
 

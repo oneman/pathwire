@@ -103,7 +103,7 @@ static int taken(double r, double u, double *z)                               /*
 {
   int i, hit = -1; double d = *z; for (i = 0; i < nents; i++) if (ent_get(&ents[i], "said")) {
     V3 q = fix_sub(&ents[i].fix, &view.eye); double f = vdot(q, view.f), k = d / f, x = vdot(q, view.r), y = vdot(q, view.u);
-    if (f > .1 && f < 1.4 * d && fabs(x * k - r) < WIDE * (1 + k) / 2 && fabs(y * k - u) < HIGH * (1 + k) / 2) { hit = i; *z = fmin(*z, f - .002); }
+    if (f > .1 && f < 1.4 * d && fabs(x * k - r) < WIDE * (1 + k) * .45 && fabs(y * k - u) < HIGH * (1 + k) * .45) { hit = i; *z = fmin(*z, f - .002); }
   }
   return hit;
 }
