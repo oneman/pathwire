@@ -3,6 +3,7 @@ pathwire
 cache/
 world/mine.cfg
 world/*.placed*
+world/*.runs/
 pathwire-*.png
 *.pyc
 __pycache__/

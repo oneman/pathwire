@@ -5,6 +5,9 @@
  * commands. That is written a moment after every change and when the window
  * closes, and read back after the world. So the world can be brought up to date
  * under the things placed in it.
+ *
+ * What the origin player does is not kept here but in their runs, which are part
+ * of the world itself; see runs.c.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -26,6 +29,7 @@ struct Base {                              /* a world as its file has it */
 };
 static Base *bases, *base; int keeping, keep_reading; static double due; static int aside;
 
+static int by_itself(void) { return keeping && runs_want >= 0 && !runs_bare; }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void beside(const Base *b, const char *what, char *out, size_t n) { size_t l = strlen(b->path); if (l > 4 && !strcmp(b->path + l - 4, ".cfg")) l -= 4; snprintf(out, n, "%.*s.%s", (int)l, b->path, what); }
 static char *line_of(const Ent *e) { char *t; size_t n; FILE *f = open_memstream(&t, &n); ent_write(f, e); fclose(f); return t; }
@@ -75,7 +79,8 @@ static int ours(const Base *b, char **out)
 int keep_now(int always)                   /* always: even if nothing seems to have changed. How many things are kept, -1 if they could not be */
 {
   char *t, p[1200], q[1200]; int n, ok; FILE *f;
-  if (!always && !(due && keeping)) return 0;
+  if (runs_recording()) { runs_look(); due = 0; return 0; }                /* it is all in the run */
+  if (!always && !(due && by_itself())) return 0;
   due = 0; if (!base) { if (always) con_print("this world has no file to keep things beside; save it first: save world/NAME.cfg"); return -1; }
   if (!locked(base)) return -1;
   n = ours(base, &t); if (base->last && !strcmp(base->last, t)) { free(t); aside = 0; return n; }
@@ -91,7 +96,7 @@ int keep_now(int always)                   /* always: even if nothing seems to h
   return n;
 }
 void keep_later(void) { due = now(); }
-void keep_tick(void) { if (due && keeping && now() - due > .3) keep_now(0); }
+void keep_tick(void) { if (due && by_itself() && now() - due > .3) keep_now(0); }
 
 static Base *base_at(const char *name, const char *path)
 {
@@ -106,10 +111,10 @@ void keep_open(const char *name)
   char *full = realpath(name, NULL), p[1200]; int n; char *t;
   if (!full) { snprintf(p, sizeof p, "%s/%s", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".", name); full = realpath(p, NULL); }
   base = NULL; due = 0; aside = 0; if (!full) return;
-  base = base_at(name, full); free(full); drop(&base->lost, &base->nlost); snapshot(base); free(base->last); base->last = NULL;
+  base = base_at(name, full); free(full); drop(&base->lost, &base->nlost); runs_open(base, base->path); snapshot(base); free(base->last); base->last = NULL;
   beside(base, "placed.cfg", p, sizeof p);
-  if (keeping) locked(base);
-  if (access(p, R_OK)) { base->last = strdup(""); return; }
+  if (by_itself()) locked(base);
+  if (runs_bare || access(p, R_OK)) { base->last = strdup(""); return; }
   keep_reading = 1; cmd_file(p); keep_reading = 0;
   n = ours(base, &t); free(t); if (n) con_print("%d thing%s placed earlier %s back where you left %s", n, n == 1 ? "" : "s", n == 1 ? "is" : "are", n == 1 ? "it" : "them");
 }
@@ -117,7 +122,7 @@ void keep_open(const char *name)
 void keep_saved(const char *path)
 {
   char *full = realpath(path, NULL); if (!full) return;
-  if (!base || !strcmp(base->path, full)) { base = base_at(base ? base->name : path, full); snapshot(base); free(base->last); base->last = NULL; if (locked(base)) keep_now(1); }
+  if (!base || !strcmp(base->path, full)) { base = base_at(base ? base->name : path, full); snapshot(base); runs_saved(base); free(base->last); base->last = NULL; if (locked(base)) keep_now(1); }
   free(full);
 }
 
@@ -129,7 +134,8 @@ void keep_aside(void)
   free(base->last); base->last = NULL;
 }
 
-void keep_clear(void) { keep_now(0); aside = 1; }
+void keep_clear(void) { keep_now(0); aside = !runs_recording(); }
+void keep_moved(void) { char p[1200]; if (!base) return; beside(base, "placed.cfg", p, sizeof p); if (!access(p, F_OK)) { keep_aside(); con_print("and it is part of this run now"); } }
 
 int keep_orphan(int argc, char **argv)
 {
@@ -140,4 +146,6 @@ int keep_orphan(int argc, char **argv)
 }
 const char *keep_name(void) { return base ? base->name : NULL; }
 Base *keep_which(void) { return base; }
+const char *keep_path(const Base *b) { return b->path; }
+int keep_mine(Base *b) { return locked(b); }
 void keep_use(Base *b) { if (b != base) { keep_now(0); base = b; aside = 0; } keep_later(); }

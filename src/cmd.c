@@ -148,6 +148,9 @@ static void run_text(const char *t)
   if (!depth) ents_work_out();
 }
 
+void cmd_text(const char *t) { run_text(t); }
+void cmd_hush(int on) { quiet += on ? 1 : -1; depth += on ? 1 : -1; if (!depth) ents_work_out(); }
+
 int cmd_file(const char *path)
 {
   FILE *f; char p[1200], *b; long n;
@@ -287,7 +290,17 @@ static void look_at(int i)
   cam.up = defs[e->def].npart ? (mpf_get_d(e->geo.alt) - ground(mpf_get_d(e->geo.lat), mpf_get_d(e->geo.lon), .01)) + vdot(e->mid, enu_at(mpf_get_d(e->geo.lat), mpf_get_d(e->geo.lon)).u) : 0;
   cam.dist = defs[e->def].npart ? r * 3.4 : fmax(e->show * .25, 2000);
 }
-static int gliding(void); static void flight(const Cam *from), eye_to_orbit(void);
+static int gliding(void); static void flight(const Cam *from), eye_to_orbit(void), stop(void);
+/* how far above the ground: metres, or 9.15msl, above the sea */
+double eye_up(const char *s, double la, double lo) { char *e; double v = strtod(s, &e); return strcmp(e, "msl") ? v : v - ground(la, lo, .01); }
+/* what a run has for where you were: the numbers in cam, and there at once */
+CMD(eye)
+{
+  char x[80], y[80]; int fly = argc > 4 && !strcmp(argv[4], "fly"); double d; NEED(7, "eye LAT LON UP[msl] DISTANCE|fly HEADING TILT")
+  d = fly ? 1 : len_d(argv[4], 0); if (!degrees(argv[1], x, sizeof x) || !degrees(argv[2], y, sizeof y) || fabs(atof(x)) > 90 || !(d > 0)) { con_print("that is nowhere"); return; }
+  stop(); mpf_set_str(cam.at.lat, x, 10); mpf_set_str(cam.at.lon, y, 10); cam.up = eye_up(argv[3], atof(x), atof(y)); cam.walk = fly; if (!fly) cam.dist = d;
+  cam.az = fmod(atof(argv[5]) + 720, 360); cam.tilt = clampd(atof(argv[6]), 0, fly ? 179 : 89.9); dirty = 1;
+}
 CMD(go)
 {
   int i; double la, lo, v; char x[80], y[80]; NEED(2, "goto NAME|LAT,LON|LAT LON [DISTANCE [HEADING [TILT]]]")
@@ -463,7 +476,7 @@ int eastern(double t)
 
 CMD(sun)
 {
-  struct tm tm; char t[32] = "", d[32] = ""; int y, m, dd, H = -1, M = 0; double a, b; const char *p = NULL; int i;
+  struct tm tm; char t[32] = "", d[32] = ""; int y, m, dd, H = -1, M = 0, S = 0; double a, b; const char *p = NULL; int i;
   if (argc < 2) { con_print("sun azimuth %.2f elevation %.2f", view.sunaz, view.sunel); con_print("sun now | HH:MM[Z] | YYYY-MM-DD [HH:MM] | +2h | -15m | AZIMUTH ELEVATION | rate N      times are eastern, Z for UTC"); return; }
   dirty = 1;
   if (!strcmp(argv[1], "now")) { world_time = time(NULL); sun_fixed = 0; time_scale = 1; return; }
@@ -473,8 +486,8 @@ CMD(sun)
   { time_t w = (time_t)world_time - eastern(world_time) * 3600; gmtime_r(&w, &tm); y = tm.tm_year + 1900; m = tm.tm_mon + 1; dd = tm.tm_mday; }
   for (i = 1; i < argc; i++) if (strchr(argv[i], ':')) { snprintf(t, sizeof t, "%s", argv[i]); p = t; } else snprintf(d, sizeof d, "%s", argv[i]);
   if (*d && sscanf(d, "%d-%d-%d", &y, &m, &dd) != 3) { con_print("not a date: %s", d); return; }
-  if (p && sscanf(p, "%d:%d", &H, &M) != 2) { con_print("not a time: %s", p); return; }
-  memset(&tm, 0, sizeof tm); tm.tm_year = y - 1900; tm.tm_mon = m - 1; tm.tm_mday = dd; tm.tm_hour = H < 0 ? 12 : H; tm.tm_min = M;
+  if (p && sscanf(p, "%d:%d:%d", &H, &M, &S) < 2) { con_print("not a time: %s", p); return; }
+  memset(&tm, 0, sizeof tm); tm.tm_year = y - 1900; tm.tm_mon = m - 1; tm.tm_mday = dd; tm.tm_hour = H < 0 ? 12 : H; tm.tm_min = M; tm.tm_sec = S;
   world_time = timegm(&tm); if (!(p && strpbrk(p, "Zz"))) world_time += eastern(world_time + 5 * 3600) * 3600; sun_fixed = 0;
 }
 CMD(earth)
@@ -485,10 +498,10 @@ CMD(earth)
 }
 CMD(save)
 {
-  char *t, *old = NULL, p[1200]; size_t n, k = 0; FILE *f; const char *to = argc > 1 ? argv[1] : world_file;
-  snprintf(p, sizeof p, "%s%s%s", *to == '/' ? "" : root, *to == '/' ? "" : "/", to); (void)old; (void)k;
+  char *t, *old = NULL, p[1200]; size_t n, k = 0; FILE *f; const char *to = argc > 1 ? argv[1] : world_file, *run;
+  snprintf(p, sizeof p, "%s%s%s", *to == '/' ? "" : root, *to == '/' ? "" : "/", to); (void)old; (void)k; run = runs_last(p);
   world_text(&t, &n); if (!(f = fopen(p, "wb"))) { con_print("cannot write %s", p); free(t); return; }
-  fprintf(f, "// a pathwire world: the commands that make it. Load it with: ./pathwire %s\nclear\n", to); fwrite(t, 1, n, f);
+  fprintf(f, "// a pathwire world: the commands that make it. Load it with: ./pathwire %s\nclear\n", to); if (*run) fprintf(f, "includes %s\n", run); fwrite(t, 1, n, f);
   { char la[80], lo[80]; mp_text(cam.at.lat, 16, la, sizeof la); mp_text(cam.at.lon, 16, lo, sizeof lo); fprintf(f, "goto %s %s %.6gm %.4g %.4g\n", la, lo, cam.dist, cam.az, cam.tilt); }
   k = ferror(f); if (fclose(f) || k) con_print("could not finish writing %s", p); else { con_print("saved %d things to %s", nents, p); keep_saved(p); }
   free(t);
@@ -502,7 +515,8 @@ CMD(load)
   snprintf(world_file, sizeof world_file, "%s", !strcmp(argv[1], "world/virginia.cfg") ? "world/mine.cfg" : argv[1]); dirty = 1;
   if (!depth) { if (wiped) keep_open(argv[1]); else changed(); }             /* a file that does not begin with clear is more things for this world */
 }
-CMD(keep) { int n = keep_now(1); (void)argc; (void)argv; if (n >= 0) con_print("kept: %d thing%s placed in %s", n, n == 1 ? "" : "s", keep_name()); }
+CMD(includes) { NEED(2, "includes RUN      in a world's file: what was done in its runs up to that one is in the file already") runs_inside(argv[1]); }
+CMD(keep) { int n = keep_now(1); (void)argc; (void)argv; if (runs_recording()) { con_print("this run is being recorded, and all you do is in it"); return; } if (n >= 0) con_print("kept: %d thing%s placed in %s", n, n == 1 ? "" : "s", keep_name()); }
 CMD(revert)
 {
   char b[600]; (void)argc; (void)argv; if (!keep_name()) { con_print("this world has no file to go back to"); return; }
@@ -510,6 +524,14 @@ CMD(revert)
 }
 CMD(clear) { (void)argc; (void)argv; wiped = 1; if (!depth) keep_clear(); if (nents) remember(); ents_clear(); changed(); }
 CMD(undo) { char *t; (void)argc; (void)argv; if (!undo_n) { con_print("nothing to undo"); return; } t = undo_[--undo_n].t; keep_use(undo_[undo_n].of); quiet++; ents_clear(); run_text(t); quiet--; free(t); ents_work_out(); dirty = 1; con_print("undone"); }
+/* ---- runs: see runs.c */
+CMD(runs) { (void)argc; (void)argv; runs_list(); }
+CMD(play) { int n = runs_find(argc > 1 ? argv[1] : NULL, 0); double v = 1; if (n < 0) return; if (argc > 2) v = atof(argv[2] + (*argv[2] == 'x')); stop(); runs_play(n, v > 0 ? v : 1); }
+CMD(stop) { (void)argc; (void)argv; stop(); runs_stop(); }
+CMD(rewind) { int n; NEED(2, "rewind RUN      the world as it was after that run: its number, name or date, or 0 for before any of them. undo brings it back") if ((n = runs_find(argv[1], 1)) < 0) return; if (nents) remember(); stop(); runs_rewind(n); changed(); con_print(n ? "this is the world after run %d" : "this is the world before any run", n); }
+CMD(savepoint) { char b[128] = ""; int i; for (i = 1; i < argc; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", i > 1 ? " " : "", argv[i]); runs_savepoint(b); }
+CMD(origin) { runs_origin(argc > 1 ? argv[1] : NULL); }
+CMD(wait) { int i, n = clampd((argc > 1 ? atof(argv[1]) : 1) * 60, 1, 216000), was = live; live = 1; if (!view.w) view_set(win_w, win_h); for (i = 0; i < n; i++) cmd_frame(1 / 60.); live = was; }
 CMD(shot);
 CMD(echo) { char b[1000] = ""; int i; for (i = 1; i < argc; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", i > 1 ? " " : "", argv[i]); con_print("%s", b); }
 CMD(time)
@@ -524,7 +546,7 @@ CMD(time)
 CMD(tryout)
 {
   static const char *const TRIP[] = { "goto yard 24m 12 70", "goto big_blue 620m 25 72", "goto washington 4km 80 65", "goto 37.5 -77 20000km 0 0", "goto 27.99 86.92 60km 0 70", "goto -33.86 151.2 9km 200 75", "+forward", "+forward", "goto 37.5 -77 12000km 0 0", "+forward", "+forward", "+left", "goto yard_ruler 5in 20 45", "zoom .0001", "pan 4000 900", "fly 1", "+forward", "+rise", "+forward", "fly 0", "goto shipyard 9km 20 55" };
-  uint32_t *px = malloc((size_t)win_w * win_h * 4); size_t i; int f, was = live, n = 0, holes = 0, bad = 0, late = 0; double worst = 0, sum = 0, jump = 0; live = 1; stop();
+  uint32_t *px = malloc((size_t)win_w * win_h * 4); size_t i; int f, was = live, wanted = runs_want, n = 0, holes = 0, bad = 0, late = 0; double worst = 0, sum = 0, jump = 0; live = 1; runs_want = -1; stop();
   for (i = 0; i < (argc > 2 ? (size_t)argc - 2 : sizeof TRIP / sizeof *TRIP); i++) {
     const char *leg = argc > 2 ? argv[i + 2] : TRIP[i]; cmd(leg);
     for (f = 0; f < 100 && (f < 60 || fl.on); f++) {
@@ -534,7 +556,7 @@ CMD(tryout)
     }
     if (*leg == '+') { char b[32]; snprintf(b, sizeof b, "-%s", leg + 1); cmd(b); }
   }
-  live = was; stop(); free(px); con_print("%d frames, %d with holes (%d pixels); %.1f ms each, %.0f at worst, %d over 34; the eye never went more than %.2f of its height in one", n, bad, holes, sum / n, worst, late, jump);
+  live = was; runs_want = wanted; stop(); free(px); con_print("%d frames, %d with holes (%d pixels); %.1f ms each, %.0f at worst, %d over 34; the eye never went more than %.2f of its height in one", n, bad, holes, sum / n, worst, late, jump);
 }
 CMD(quit) { (void)argc; (void)argv; quit = 1; }
 
@@ -575,6 +597,9 @@ static const struct { const char *n; void (*f)(int, char **); const char *about;
   { "listen", c_listen, "[FILE.wav [SECONDS]]   how loud what is, or a recording of it" },
   { "sun", c_sun, "now | HH:MM | DATE | +1h | AZIMUTH ELEVATION | rate N" }, { "toggle", c_toggle, "VARIABLE" }, { "bind", c_bind, "KEY COMMAND" }, { "earth", c_earth, "how big it is" },
   { "save", c_save, "[FILE]   the whole world in one file" }, { "load", c_load, "FILE" }, { "keep", c_keep, "write down what was placed; the window does it by itself" }, { "revert", c_revert, "the world as it came, without what was placed" }, { "standard", c_standard, "read world/standard.cfg again" }, { "clear", c_clear, "take everything away" }, { "undo", c_undo, "" }, { "shot", c_shot, "[FILE.png]" },
+  { "runs", c_runs, "how the world got to be as it is, run by run" }, { "play", c_play, "[RUN [SPEED]]   show a run as it happened, the last one if you do not say" }, { "playdemo", c_play, "the same" }, { "stop", c_stop, "stand still; stop playing" },
+  { "rewind", c_rewind, "RUN   the world as it was after that run, 0 before any" }, { "savepoint", c_savepoint, "[NAME]   the origin player: end this run here, send it off, and begin another" }, { "origin", c_origin, "[on|off]   be the player whose runs are the world" },
+  { "eye", c_eye, "LAT LON UP[msl] DISTANCE|fly HEADING TILT   be there at once" }, { "includes", c_includes, "RUN   in a world's file: it has the runs up to that one in it" }, { "wait", c_wait, "[SECONDS]   let time go by at once, for scripts" },
   { "time", c_time, "[FRAMES]   how long a frame takes" }, { "echo", c_echo, "" }, { "help", c_help, "[COMMAND]" }, { "quit", c_quit, "" },
 };
 #define NCMD (int)(sizeof CMDS / sizeof *CMDS)
@@ -598,6 +623,16 @@ CMD(shot)
 
 void cmdf(const char *fmt, ...) { char b[1024]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); cmd(b); }
 
+/* while a run plays: does this move you, or change the world? Then you are not watching any more */
+static int takes_over(int argc, char **argv)
+{
+  static const char *const W[] = { "add", "del", "copy", "move", "put", "slide", "turn", "array", "link", "mark", "def", "exec", "goto", "eye", "look", "pan", "orbit", "zoom", "walk", "fly", "save", "load", "standard", "keep", "revert", "clear", "undo", "rewind", "savepoint", "tryout" }; size_t i;
+  for (i = 0; i < sizeof W / sizeof *W; i++) if (!strcmp(argv[0], W[i])) return 1;
+  if (strcmp(argv[0], "set") || argc < 3) return 0;
+  for (i = 0; i < NVAR; i++) if (!strcmp(vars[i].name, argv[1])) return 0;
+  return 1;
+}
+
 void cmd(const char *line)
 {
   char *b = strdup(line), *argv[MAXARG + 1]; int argc, i;
@@ -605,6 +640,7 @@ void cmd(const char *line)
   argc = split(b, argv); if (!argc) { free(b); return; }
   if (making && strcmp(argv[0], "def")) { def_line(argc, argv, line); free(b); return; }
   if (*argv[0] == '+' || *argv[0] == '-') { for (i = 0; i < 12; i++) if (!strcmp(argv[0] + 1, HELD[i])) { held[i] = *argv[0] == '+'; free(b); return; } }
+  if (runs_playing() && !depth && takes_over(argc, argv)) runs_stop();
   for (i = 0; i < NCMD; i++) if (!strcmp(CMDS[i].n, argv[0])) { CMDS[i].f(argc, argv); free(b); return; }
   for (i = 0; i < NVAR; i++) if (!strcmp(vars[i].name, argv[0])) { if (argc > 1) cmdf("set %s %s", argv[0], argv[1]); else cmdf("set %s", argv[0]); free(b); return; }
   con_print("no command %s (try: help)", argv[0]); free(b);
@@ -614,6 +650,7 @@ int cmd_holds(const char *key) { Bind *b = bind_of(key); return b && *b->line ==
 void cmd_key(const char *key, int down)
 {
   Bind *b = bind_of(key);
+  if (down && runs_playing() && !strcmp(key, "escape")) { runs_stop(); return; }
   if (!b) return;
   b->down = down;
   if (*b->line == '+') { if (down) cmd(b->line); else { char t[64]; snprintf(t, sizeof t, "-%s", b->line + 1); cmd(t); } }
@@ -627,6 +664,7 @@ void cmd_frame(double dt)
   keep_tick(); if (!live) return;
   want[0] = (held[3] - held[2] + pushed[0]) * s * sp; want[1] = (held[0] - held[1] + pushed[1]) * s * sp;
   want[2] = (held[5] - held[4] + pushed[2]) * 75.; want[3] = (held[6] - held[7] + pushed[3]) * 50.; want[4] = (held[8] - held[9] + held[11] - held[10] + pushed[4]) * 1.9 * sp;
+  if (runs_playing()) { for (i = 0; i < 5; i++) if (want[i]) break; if (i < 5) runs_stop(); else runs_frame(dt); }
   if (fl.on) { for (i = 0; i < 5; i++) if (want[i]) break; if (i < 5) fl.on = 0; else fly_on(dt); }
   k = G > 0 ? 1 - exp(-dt / (.14 * G)) : 1;                                  /* held keys: toward that speed */
   owe.vr += (want[0] - owe.vr) * k; owe.vf += (want[1] - owe.vf) * k; for (i = 0; i < 3; i++) owe.h[i] += (want[2 + i] - owe.h[i]) * k;
@@ -650,6 +688,7 @@ void cmd_frame(double dt)
     was = cam.glide = 1; }
   sound_hear(dt);
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
+  runs_tick(dt);
 }
 
 int cmd_complete(const char *s, char *out, size_t n)

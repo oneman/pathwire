@@ -1,0 +1,3 @@
+// where the origin player's path begins: on the Army's research pier at Duck, North Carolina, looking out to sea. See src/runs.c
+0.000 eye 36.1821460 -75.7510034 9.15msl fly 71.85 88.00
+0.000 savepoint "the Army pier at Duck"
