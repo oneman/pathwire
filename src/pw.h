@@ -197,6 +197,7 @@ extern double grid_lat, grid_lon;
 extern int rt_on; extern char rt_name[256]; extern double rt_ms, rt_cpu_ms, rt_scale;   /* what the last frame took on the card, and here; how much of the window's width was worked out */
 int  rt_start(void *xcb, uint32_t win, int must);        /* win 0: no window. must: say why not, and use the processor's Vulkan if that is all there is */
 int  rt_frame(int w, int h, int less, double ms, int show);    /* one while moving; returns how much ground is still to come */
+int  rt_ready(int wait);                                /* after rt_start: 1 once it can draw, 0 not yet, -1 it cannot after all */
 int  rt_lost(void);                                     /* the graphics card is gone */
 double rt_less_cost(int from, int to);                  /* how much longer a frame takes at one sharpness than at another */
 int  rt_still(int w, int h, int show);                   /* another of the same view, for the average; returns how many so far */

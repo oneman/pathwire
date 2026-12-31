@@ -12,6 +12,7 @@ int rt_on; char rt_name[256]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_l
 int rt_start(void *x, uint32_t win, int must) { (void)x; (void)win; if (must) con_print("this pathwire was built without Vulkan"); return 0; }
 int rt_frame(int w, int h, int less, double ms, int show) { (void)w; (void)h; (void)less; (void)ms; (void)show; return 0; }
 int rt_lost(void) { return 0; }
+int rt_ready(int wait) { (void)wait; return -1; }
 double rt_less_cost(int from, int to) { (void)from; (void)to; return 1; }
 int rt_still(int w, int h, int show) { (void)w; (void)h; (void)show; return 0; }
 void rt_again(int w, int h) { (void)w; (void)h; }
@@ -619,6 +620,13 @@ static int pipe_new(int i, const uint32_t *code, size_t n)
   if (!OK(vkCreateShaderModule(dev, &si, NULL, &sm))) return 0;
   ci.stage.module = sm; ok = OK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipes[i])); vkDestroyShaderModule(dev, sm, NULL); return ok;
 }
+/* The driver turns the programs into the card's own code. It keeps the result, but the first time that takes seconds, so it
+   is done to one side while the processor draws */
+static const struct { int i; const uint32_t *code; size_t n; } PROG[] = { { P_TRACE, SPV_TRACE, sizeof SPV_TRACE }, { P_TIME, SPV_TIME, sizeof SPV_TIME }, { P_SMOOTH, SPV_SMOOTH, sizeof SPV_SMOOTH }, { P_MIX, SPV_MIX, sizeof SPV_MIX }, { P_HOLD, SPV_HOLD, sizeof SPV_HOLD }, { P_SHOW, SPV_SHOW, sizeof SPV_SHOW }, { P_LUTS, SPV_LUTS, sizeof SPV_LUTS } };
+static pthread_t maker[COUNT(PROG)]; static int nmaker; static _Atomic int made, unmade;
+static void *make_pipe(void *k_) { int k = (int)(intptr_t)k_; if (!pipe_new(PROG[k].i, PROG[k].code, PROG[k].n)) unmade++; made++; return NULL; }
+static void pipes_begin(void) { int k; for (k = 0; k < (int)COUNT(PROG); k++) if (pthread_create(&maker[nmaker], NULL, make_pipe, (void *)(intptr_t)k)) make_pipe((void *)(intptr_t)k); else nmaker++; }
+static int pipes_end(void) { while (nmaker) pthread_join(maker[--nmaker], NULL); return !unmade; }
 static int chain_new(int w, int h)
 {
   VkSurfaceCapabilitiesKHR c; VkSwapchainCreateInfoKHR ci = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf, .imageFormat = VK_FORMAT_B8G8R8A8_UNORM, .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT, .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE }; VkSwapchainKHR old = chain; uint32_t i;
@@ -667,7 +675,7 @@ int rt_start(void *x, uint32_t win, int must)
     VkCommandBufferAllocateInfo ca = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 }; VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; VkSemaphoreCreateInfo sc = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; VkDescriptorSetAllocateInfo da = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 1, .pSetLayouts = &dsl };
     if (!OK(vkAllocateCommandBuffers(dev, &ca, &fr[i].cb)) || !OK(vkCreateFence(dev, &fc, NULL, &fr[i].fence)) || !OK(vkCreateSemaphore(dev, &sc, NULL, &fr[i].got)) || !OK(vkAllocateDescriptorSets(dev, &da, &fr[i].set)) || !buf_new(&fr[i].stage, STAGE, FROM_HERE) || !buf_new(&fr[i].uni, sizeof(GFrame), FROM_HERE) || !buf_new(&fr[i].holes, 64, TO_HERE)) return 0;
   }
-  if (!pipe_new(P_TRACE, SPV_TRACE, sizeof SPV_TRACE) || !pipe_new(P_TIME, SPV_TIME, sizeof SPV_TIME) || !pipe_new(P_SMOOTH, SPV_SMOOTH, sizeof SPV_SMOOTH) || !pipe_new(P_MIX, SPV_MIX, sizeof SPV_MIX) || !pipe_new(P_HOLD, SPV_HOLD, sizeof SPV_HOLD) || !pipe_new(P_SHOW, SPV_SHOW, sizeof SPV_SHOW) || !pipe_new(P_LUTS, SPV_LUTS, sizeof SPV_LUTS)) return 0;
+  pipes_begin();
   begin();
   { uint16_t ix[NTRI][3]; int a, e, u, v, t = 0; Job jb; for (v = 0; v < M; v++) for (u = 0; u < M; u++) { a = v * (M + 1) + u; if ((u ^ v) & 1) { uint16_t q[2][3] = { { a, a + 1, a + M + 1 }, { a + 1, a + M + 2, a + M + 1 } }; memcpy(ix[t], q, 12); } else { uint16_t q[2][3] = { { a, a + 1, a + M + 2 }, { a, a + M + 2, a + M + 1 } }; memcpy(ix[t], q, 12); } t += 2; }
     for (e = 0; e < 4 * M; e++) { int f = (e + 1) % (4 * M), R[2] = { e, f }, s = (M + 1) * (M + 1); for (a = 0; a < 2; a++) { int z = R[a] / M, y = R[a] % M; R[a] = z == 0 ? y : z == 1 ? y * (M + 1) + M : z == 2 ? M * (M + 1) + M - y : (M - y) * (M + 1); } { uint16_t q[2][3] = { { R[0], s + e, R[1] }, { R[1], s + e, s + f } }; memcpy(ix[t], q, 12); } t += 2; }
@@ -677,12 +685,13 @@ int rt_start(void *x, uint32_t win, int must)
   { unsigned char f[256 * FONT_H]; for (j = 0; j < 256; j++) memcpy(f + j * FONT_H, font_glyph(j), FONT_H); if (!put(&m_font, f, sizeof f)) return 0; }
   if (!send_layers() || !send_blue() || !img_new(&lut[L_SUN], 256, 64, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_MANY], 48, 32, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_SKY], 192, 128, VK_FORMAT_R16G16B16A16_SFLOAT) || !img_new(&lut[L_LIGHT], 128, 1, VK_FORMAT_R16G16B16A16_SFLOAT)) return 0;
   flush(); if (lost) return 0;
-  trees_start(); rt_on = 1; return 1;
+  trees_start(); return 1;
 }
+int rt_ready(int wait) { if (rt_on) return 1; if (!wait && made < (int)COUNT(PROG)) return 0; if (!pipes_end()) return -1; rt_on = 1; return 1; }
 /* everything is given back in order: a driver may still be busy with it on threads of its own when the program ends */
 void rt_stop(void)
 {
-  int i; if (!rt_on) return;
+  int i; pipes_end(); if (!rt_on) return;
   rt_on = 0; all_quiet(); vkDeviceWaitIdle(dev);
   if (chain) vkDestroySwapchainKHR(dev, chain, NULL);
   for (i = 0; i < COUNT(sdone); i++) if (sdone[i]) vkDestroySemaphore(dev, sdone[i], NULL);
