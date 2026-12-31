@@ -22,7 +22,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer F32 { float v[]; };
 struct Layer { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; };
-struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; };
+struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4], sl[4]; uint64_t seg, cell, verts; int nseg, roof; };
 struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w, narrow; };
 struct Ent { uint64_t verts, tris; vec3 sc, color; int part0, hascolor; float alt, seed; };
 struct Cell { uint64_t verts, tris; };
@@ -44,11 +44,11 @@ layout(binding = 0, scalar) uniform FB {
   vec2 jit;
   ivec2 size, psize, out_;                     // pixels worked out, those of the last frame, those of the window
   vec3 sun, sunu, sunv, up, eyen;              // eyen: from the middle of the earth to the eye, the earth made round
-  float eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, spare;
-  uint frame, n; int mesh; vec4 town;
+  float eyealt, near, air, relief, bright, shadow, roads, grid, wire, still, expo, moon, cone, sea;     // sea: seconds, for the waves; less than 0 when they stand still
+  uint frame, n; int mesh; vec4 town; float swell;
 } F;
 layout(binding = 1) uniform accelerationStructureEXT world;
-layout(binding = 2) buffer CB { uint holes, pad[15]; } count;
+layout(binding = 2) buffer CB { uint holes, sea, pad[14]; } count;
 layout(binding = 3) uniform sampler2D sunLut;
 layout(binding = 4) uniform sampler2D manyLut;
 layout(binding = 5) uniform sampler2D skyLut;
@@ -265,7 +265,65 @@ vec3 waves(vec3 up, int64_t X, int64_t Y, float fp, out float rough) {
   rough = sqrt(2. * var); return normalize(up - e * s.x - n * s.y);
 }
 
+// ------------------------------------------------------------------ surf
+// Swell comes in every TW seconds. It slows as the bed comes up, so the crests close up and turn to face the beach, and each
+// stands higher until it is about .6 of the depth, where it falls over; then it runs in as a white front and leaves foam behind.
+// The bed is a plain beach's, .1 x^(2/3) deep x metres out (Dean 1977), with a bar 150 m out. d: metres from the edge
+const float TW = 9.;
+float surf_d(int ids[4], double la, double lo, float res, out float w) {                // -40: no open sea here. w: how much to believe it
+  float d = -40.; w = 0.; for (int k = 0; k < 4 && ids[k] >= 0; k++) { int id = ids[k]; int64_t x = col_(id, lo), y = row_(id, la); w = inside(id, x, y); if (w <= 0.) continue; d = bilin(id, mip_of(id, res), x, y, true) * LY.scale; if (w > .99) break; }
+  return d;
+}
+float big(float m, int64_t X, int64_t Y, float k) { return vnoise(X + int64_t(m) * fix_(911.0lf), Y - int64_t(m) * fix_(577.0lf), k); }       // no two waves alike, nor one along its length
+struct Swell { float up, front, foam, h; };      // the water's height, the falling front, what foam is left lying, how deep
+Swell swell(float d, float bend, int64_t X, int64_t Y) {
+  Swell r; float h = max(.1 * pow(d, .6667) - .8 * exp(-(d - 150. - bend * 50.) * (d - 150. - bend * 50.) / 2000.), .03), ph = (abs(F.sea) + 1.515 * pow(d, .6667)) / TW + bend * .8 * smoothstep(0., 300., d), n = floor(ph), p = ph - n; r = Swell(0., 0., 0., h);
+  for (int i = 0; i < 3; i++) {                                     // the one that went by last, the one coming, the one before
+    float m = i == 0 ? n : i == 1 ? n + 1. : n - 1., a = F.swell * (.25 + 1.5 * big(m, X, Y, 1. / 140.)) * (.85 + .25 * sin(m * .9)), H = a * clamp(pow(5. / h, .25), .9, 1.7), b = smoothstep(.95, 1.35, H / (.62 * h)), t = i == 0 ? p : i == 1 ? p - 1. : p + 1.;
+    H = min(H, .62 * h); if (i < 2) { float q = abs(t) / (i == 0 ? mix(.15, .26, b) : mix(.15, .045, b)), c = 2. / (exp(q) + exp(-q)); r.up += H * c * c; }
+    t *= TW; r.front = max(r.front, b * smoothstep(-.42, -.18, t) * (1. - smoothstep(.35, 1.1, t))); if (t > 0.) r.foam = max(r.foam, b * exp(-t / 2.4));
+  }
+  r.up -= .12 * min(h, F.swell); return r;
+}
+float lace(int64_t X, int64_t Y, float amt, float fp) {             // foam lies in a net that opens as it thins out
+  if (amt < .02) return 0.; float s = 1. - smoothstep(.5, 2.5, fp); if (s <= 0.) return amt * .75;
+  float a = 1. - abs(2. * vnoise(X, Y, 1. / 1.9) - 1.), b = 1. - abs(2. * vnoise(X + fix_(37.0lf), Y, 1. / .63) - 1.), c = vnoise(X, Y, 1. / 7.), v = a * .5 + b * .3 + c * .25, w = .10 + fp * .2; return mix(amt * .75, smoothstep(1.02 - amt - w, 1.02 - amt + w, v), s);
+}
+vec3 sand_wet() { return vec3(.150, .118, .080); }
+
 vec3 vert(uint64_t p, int i) { F32 f = F32(p); return vec3(f.v[3 * i], f.v[3 * i + 1], f.v[3 * i + 2]); }
+
+// water within reach of a beach
+void sea_near(inout Surf s, int ids[4], float d, float sure, double la, double lo, int64_t X, int64_t Y, float fp, float my, float mx, vec3 ray, vec3 east, vec3 north) {
+  vec2 out_ = slope_(ids, la, lo, 15., my, mx); float l = length(out_), bend = vnoise(X, Y, 1. / 230.) - .5, dz = -dot(ray, s.up), e, r2; out_ = l > .05 ? out_ / l : vec2(0); s.id = 2; s.g = s.up; s.f0 = vec3(.02);
+  vec3 n = waves(s.up, X, Y, fp, s.rough); Swell w = swell(d, bend, X, Y);
+  if (fp < .6 && d < 320. && dz > .01) {                            // it is not flat: follow the ray down from over the crests to where it goes in
+    vec2 go = vec2(dot(ray, east), dot(ray, north)); float in_ = dot(go, out_), top = min(2.2 * F.swell + .2, 6.), a = -min(top / dz, 45.), b = min(.5 / dz, 8.), t0 = a, t1; const int N = 14;
+    for (int i = 1; i <= N; i++) {
+      t1 = a + (b - a) * float(i) / float(N); Swell q = swell(max(d + in_ * t1, .01), bend, X + fix_(double(go.x * t1)), Y + fix_(double(go.y * t1)));
+      if (q.up >= -t1 * dz) { for (int j = 0; j < 4; j++) { float t = (t0 + t1) * .5; q = swell(max(d + in_ * t, .01), bend, X + fix_(double(go.x * t)), Y + fix_(double(go.y * t))); if (q.up >= -t * dz) t1 = t; else t0 = t; } break; }
+      t0 = t1;
+    }
+    d = max(d + in_ * t1, .01); X += fix_(double(go.x * t1)); Y += fix_(double(go.y * t1)); s.p += ray * t1; w = swell(d, bend, X, Y); s.lift = max(s.lift, .1 - w.up);      // light is looked for from over the flat sea
+  }
+  e = max(fp, .12) * .5 + .05; r2 = clamp((swell(d + e, bend, X, Y).up - swell(max(d - e, .01), bend, X, Y).up) / (2. * e), -1.1, 1.1) * (1. - smoothstep(6., 20., fp)) * sure;
+  s.n = normalize(n - (east * out_.x + north * out_.y) * r2);
+  float amt = clamp(max(w.front, w.foam * .80) + .24 * (1. - smoothstep(4., 30., d)), 0., 1.) * sure, f = lace(X + fix_(3.0lf) * int64_t(floor(abs(F.sea) / TW)), Y, amt, fp); f = max(f, w.front * sure * smoothstep(.1, .45, vnoise(X, Y, 1. / .45) + w.front * .6));
+  vec3 deep = mix(vec3(.018, .036, .033), vec3(.006, .021, .030), smoothstep(60., 1300., d)); deep += vec3(.008, .045, .038) * clamp(w.up - .35, 0., 1.);      // light comes through a crest
+  s.alb = mix(sand_wet() * exp(-w.h * vec3(2.2, 1.5, 1.8)) + deep * (1. - exp(-w.h * 1.6)), vec3(.80, .82, .82) * (.62 + .5 * vnoise(X, Y, 1. / .5) * (1. - smoothstep(.2, 1.2, fp)) + .19 * smoothstep(.2, 1.2, fp)), f); s.f0 *= 1. - f; s.rough = mix(s.rough, 1., f); if (f > 0.) s.n = normalize(s.n - f * .25 * (east * (vnoise(X, Y, 1. / .3) - .5) + north * (vnoise(Y, X, 1. / .3) - .5)));
+}
+// what each wave sends up the sand, x metres from the edge: a thin sheet with foam along its front, that stops and drains back
+void swash(inout Surf s, float x, int64_t X, int64_t Y, float fp) {
+  float ph = abs(F.sea) / TW, n = floor(ph), wet = 0., far = 0., now = -1., t = 0.; if (fp > 12.) return;
+  for (int i = 0; i < 3; i++) {
+    float m = n - float(i), L = (2.5 + 9. * big(m, X, Y, 1. / 45.) + 2.2 * big(m, X, Y, 1. / 9.)) * sqrt(F.swell), a = (ph - m) * TW, u = min(a / 3.4, 1.); float r = L * (1. - (1. - u) * (1. - u)); wet = max(wet, smoothstep(-.15 - fp, .15 + fp, r - x) * (1. - .22 * a / TW)); if (a < 7.6) { float q = L * (1. - (a / 3.8 - 1.) * (a / 3.8 - 1.)); if (q > now) { now = q; t = a; } }
+  }
+  wet = max(wet, .75 * (1. - smoothstep(6., 13., x + 4. * vnoise(X, Y, 1. / 11.)) )); s.alb *= mix(vec3(1), vec3(.44, .42, .40), wet); s.f0 = vec3(.02) * smoothstep(.55, .95, wet); s.rough = mix(.5, .22, wet); if (s.f0.x > 0.) s.id = 3;
+  float in_ = now - x; if (in_ > -fp) {
+    float c = smoothstep(-fp * .5, fp * .5 + .03, in_), rim = (1. - smoothstep(.10, .55 + fp, in_)) * (t < 4.6 ? 1. : .35), amt = clamp(max(rim, .58 * exp(-t / 4.)), 0., .9), f = max(lace(X, Y, amt, fp), rim * .8) * c;
+    s.id = 3; s.n = normalize(mix(s.n, s.up, .8 * c)); s.f0 = mix(s.f0, vec3(.02), c) * (1. - f); s.rough = mix(mix(s.rough, .10, c), 1., f); s.alb = mix(s.alb, vec3(.78, .80, .80), f);
+  }
+}
 
 vec2 shoved(uint64_t p, ivec2 c) { int M = F.mesh; return .5 * unpackSnorm2x16(U32(p).v[3 * ((M + 1) * (M + 1) + 4 * M) + c.y * (M + 1) + c.x]); }
 
@@ -288,6 +346,8 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   if (p.roof != 0 && p.wet > 1. && wt > .5 && fp < 40. && dot(s.p, s.p) < 2.5e9) {      // where a wood by the shore comes down over the water it is still wood
     float z = dot(s.p, F.eyen); if (F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true) > 2.5 + p.my / float(M) * .03) wt = 0.;
   }
+  float sw_ = 0., sd = plain || p.sl[0] < 0 || fp > 60. ? -40. : surf_d(p.sl, la, lo, fp, sw_); if (sw_ <= 0. || F.swell <= 0.) sd = -40.;
+  if (wt > .5 && sd > -39. && sd < 1400.) { sea_near(s, p.sl, max(sd, .01), sw_, la, lo, IX, IY, fp, p.my / float(p.dla), float(p.mx / p.dlo), d, east, north); return; }
   if (wt > .5) {
     float shoal = clamp((.8 - wt) * 2.2, 0., 1.) * (fp < 300. ? 1. : 0.); s.alb = mix(vec3(.006, .021, .030), vec3(.045, .075, .062), shoal) ; s.f0 = vec3(.02);
     if (plain) { s.n = s.up; s.rough = .3; } else s.n = waves(s.up, IX, IY, fp, s.rough);
@@ -354,6 +414,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     else g = max(grid_line((la - F.grid_lat) * F.grid_ky, fp), grid_line((lo - F.grid_lon) * F.grid_kx, fp));
     s.alb = mix(s.alb, lin(0xfff6d8u), g);
   }
+  if (sd > -20. && sw_ > .5) swash(s, max(-sd, 0.), IX, IY, fp);
   s.own = glow * F.moon * vec3(1., .70, .36);
 }
 
@@ -505,7 +566,7 @@ void main() {
   }
   if (g.kind == 1) h = closest(vec3(0), d, g.t, g.t * (1. + 1.2 / F.k.y), 6u); if (h.kind == 0) h = g;    // an object wins over ground a pixel's width in front of it
   if (h.kind == 0) { imageStore(gAlb, p, vec4(0)); imageStore(gNrm, p, vec4(0)); imageStore(gOwn, p, vec4(0)); imageStore(gZ, p, vec4(FAR, 0, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
-  Surf s = surface(h, vec3(0), d, h.t * cosf / F.k.y * float(F.size.y) / float(F.out_.y), false); vec3 o = s.p + s.n * s.lift + (h.kind == 1 ? s.up * s.lift : vec3(0)), E = vec3(0), own = s.own; float nl = dot(s.n, F.sun), vis = 1., ss = dot(s.up, F.sun), nu = dot(s.n, s.up);
+  Surf s = surface(h, vec3(0), d, h.t * cosf / F.k.y * float(F.size.y) / float(F.out_.y), false); if (h.kind == 1 && (s.id == 2 || s.id == 3)) { h.t = length(s.p); if (((p.x | p.y) & 15) == 0 && s.fp < 1.) atomicAdd(count.sea, 1u); } vec3 o = s.p + s.n * s.lift + (h.kind == 1 ? s.up * s.lift : vec3(0)), E = vec3(0), own = s.own; float nl = dot(s.n, F.sun), vis = 1., ss = dot(s.up, F.sun), nu = dot(s.n, s.up);
   if (F.wire > 0. && min(min(h.b.x, h.b.y), 1. - h.b.x - h.b.y) < .04) s.alb *= .35;
   if (F.bright > 0.) { imageStore(gAlb, p, vec4(0, 0, 0, 1)); imageStore(gNrm, p, vec4(s.n, 0)); imageStore(gOwn, p, vec4((s.alb + s.f0) * (.55 + .35 * nu + .15 * dot(s.n, F.r)) + s.own, 0)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(0)); return; }
   bool metal = s.rough > .1 && s.f0.x > .1, far = s.fp > 60.; vec3 sunc = sun_on(s.up);
@@ -531,6 +592,9 @@ void main() {
   imageStore(gAlb, p, vec4(s.alb, 1)); imageStore(gNrm, p, vec4(s.g, nl)); imageStore(gOwn, p, vec4(min(own, vec3(100.)), s.alt)); imageStore(gZ, p, vec4(h.t, s.id, 0, 0)); imageStore(gRaw, p, vec4(E, vis));
 }
 #endif
+
+// water and what it runs over does not stand still when all else does
+bool live(ivec2 p) { float i = imageLoad(gZ, p).y; return i == 2. || i == 3.; }
 
 #if defined(TIME)
 void main() {
@@ -606,7 +670,7 @@ void main() {
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.out_.x || p.y >= F.out_.y) return;
   vec2 up = vec2(F.size) / vec2(F.out_), q = (vec2(p) + .5) * up; ivec2 i0 = clamp(ivec2(floor(q - F.jit)), ivec2(0), F.size - 1); vec3 m = vec3(0), v = vec3(0), lo = vec3(9), hi = vec3(-9), now = vec3(0), o; float near_ = 1e30, w = 0., k = 1.;
-  if (F.n > 0u) { o = texelFetch(ptaa, p, 0).rgb; imageStore(taa, p, vec4(mix(o, rgb(imageLoad(tmpA, p).rgb), 1. / float(F.n + 1u)), texelFetch(ptaa, p, 0).a)); return; }
+  bool sea = F.sea > 0. && live(i0); if (F.n > 0u && !sea) { o = texelFetch(ptaa, p, 0).rgb; imageStore(taa, p, vec4(mix(o, rgb(imageLoad(tmpA, p).rgb), 1. / float(F.n + 1u)), texelFetch(ptaa, p, 0).a)); return; }
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     ivec2 c = clamp(i0 + ivec2(i, j), ivec2(0), F.size - 1); vec4 s = imageLoad(tmpA, c); vec2 e = (vec2(c) + .5 + F.jit - q) / up; float g = exp(-2.2 * dot(e, e)) + 1e-6;
     m += s.rgb; v += s.rgb * s.rgb; lo = min(lo, s.rgb); hi = max(hi, s.rgb); near_ = min(near_, s.a); now += s.rgb * g; w += g;
@@ -618,7 +682,7 @@ void main() {
     if (all(greaterThan(t, vec2(.5))) && all(lessThan(t, vec2(F.out_) - .5))) {      // the last picture, sharply: five looks at it make a cubic
       vec2 S = vec2(textureSize(ptaa, 0)), c0 = floor(t - .5) + .5, f = t - c0, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2, u0 = (c0 - 1.) / S, u3 = (c0 + 2.) / S, u12 = (c0 + w2 / w12) / S;
       vec4 r = vec4(textureLod(ptaa, vec2(u12.x, u0.y), 0.).rgb, 1) * w12.x * w0.y + vec4(textureLod(ptaa, vec2(u0.x, u12.y), 0.).rgb, 1) * w0.x * w12.y + vec4(textureLod(ptaa, u12, 0.).rgb, 1) * w12.x * w12.y + vec4(textureLod(ptaa, vec2(u3.x, u12.y), 0.).rgb, 1) * w3.x * w12.y + vec4(textureLod(ptaa, vec2(u12.x, u3.y), 0.).rgb, 1) * w12.x * w3.y;
-      o = clamp(ycc(max(r.rgb / r.a, vec3(0))), max(m - v, lo), min(m + v, hi)); k = clamp(.11 * w * (up.x < .99 ? 1. : .8), .015, .2);
+      o = clamp(ycc(max(r.rgb / r.a, vec3(0))), max(m - v, lo), min(m + v, hi)); k = clamp((sea ? .3 : .11) * w * (up.x < .99 ? 1. : .8), .015, sea ? .35 : .2);
       { // what was seen here last time stood nearer. If it has slid off by now, what is left of it goes too
         float was = textureLod(ptaa, t / S, 0.).a; ivec2 c = ivec2(t); for (int i = 0; i < 4; i++) was = min(was, texelFetch(ptaa, clamp(c + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), F.out_ - 1), 0).a);
         if (was > 0. && was < 5e4 && was < .85 * min(near_, 6e4)) { vec3 Q = look(q) * was + F.deye; vec2 t1 = (F.pk.zw + F.pk.xy * vec2(dot(Q, F.pr), -dot(Q, F.pu)) / max(dot(Q, F.pf), 1e-9)) * vec2(F.out_) / vec2(F.psize); k = max(k, .85 * smoothstep(.1, 1., length(t1 - t) * up.x)); } }
@@ -642,7 +706,7 @@ float star(vec3 d) {
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= F.out_.x || p.y >= F.out_.y) return;
   vec2 q = (vec2(p) + .5) * vec2(F.size) / vec2(F.out_); vec3 c = texelFetch(taaS, p, 0).rgb; c = c / max(1. - lum(c), .005);
-  if (F.size == F.out_ && F.n >= 8u) { vec4 s = imageLoad(sum, p); c = mix(c, s.rgb / s.a, smoothstep(8., 96., float(F.n))); }
+  if (F.size == F.out_ && F.n >= 8u && !(F.sea > 0. && live(clamp(ivec2(q), ivec2(0), F.size - 1)))) { vec4 s = imageLoad(sum, p); c = mix(c, s.rgb / s.a, smoothstep(8., 96., float(F.n))); }
   if (imageLoad(gZ, clamp(ivec2(q), ivec2(0), F.size - 1)).x >= FAR) { vec2 a = (q - F.k.zw) / F.k.xy; c += star(normalize(F.f + F.r * a.x - F.u * a.y)) * max(1. - lum(c) * 60., 0.) * vec3(1, 1, 1.06); }
   c = pow(film(c * F.expo), vec3(1. / 2.2)); c += (hash2(uint(p.x), uint(p.y)) - .5) / 255.;
   uint v = U32(F.over).v[p.y * F.out_.x + p.x]; if (v != 0u) c = c * (1. - float(v >> 24) / 255.) + vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.;

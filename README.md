@@ -79,6 +79,7 @@ The keyboard can be read this way too, but then so can any program you run read 
 Every pixel is a ray sent out to see what it meets, a second one to the sun, and a third off whatever it met to find the light that comes from everywhere else. Shadows, the shade under a bus, a reflection in its windows and the colour of the sky are all that same light. Nothing is painted in to look like them.
 
 * The air is the real one: how much of it there is at each height, and what it does to each colour. The blue, the haze and the sunset come out of that.
+* From Cape Henry down past Oregon Inlet the sea breaks on the beach. Swell slows as the bed comes up, stands higher, and falls over where it is too high for the depth; what is left of it runs up the sand and drains back. `set swell 2` is a rough day, `set sea 0` holds it still. While waves are in sight the graphics card keeps working, even if you do not move.
 * Trees near you stand one by one, each with its own leaves. Further off a wood is a surface with the height of its trees.
 * One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
 
@@ -162,6 +163,7 @@ A run cannot break a world: whatever in it no longer fits, because the thing it 
 * Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 2 m in the yard itself. On the Outer Banks they are 65 m apart, 10 m in Duck and 2 m round the pier there. The rest of the world is crude, about 9 km.
 * On the far side, samples are about 1 km apart from the Hindu Kush to Sichuan, 250 m along the Himalaya, Karakoram, Pamir and Tian Shan and in New Zealand's Southern Alps, Papua, Borneo, Japan and Kamchatka, and 65 m round 25 famous summits: `goto everest 25km 0 70`, `goto k2 14km 20 72`, `goto aoraki`.
 * Those heights are radar, which runs low on sharp summits: usually 40 to 250 m under the published height (Everest is 8729 m here, not 8849). Namcha Barwa is the worst, with the ground at its summit about 1500 m too low. `info everest` has the published height.
+* The surf is worked out, not forecast: one swell every 9 seconds, square on to the beach, over a bed that is a plain beach's with one bar 150 m out. Where the edge of the water is comes from the map. Only the ray tracer draws it.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
 * I-64, I-95, I-395 and I-664 have the lanes the map says, 12 ft each, and standard shoulders. Other roads are one width for their kind.
 * The bridges within 400 m of that route are where the map has them, but the map does not say how high they are. The Wilson Bridge has its published 70 ft over the channel; for the rest it is worked out: 16 ft 6 in over what they cross, straight from end to end, and ramps no steeper than their kind of road where there is room. Railings, piers and banks are made up. Away from the route roads lie on the ground. `on=bridge` puts a thing on one.

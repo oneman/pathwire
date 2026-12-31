@@ -48,6 +48,9 @@ duck_beach.*.pwl  the beach and dunes at Duck, 2 m
     made by tools/scan.py. It also says which of the trees in duck.c.pwl are bushes. The pier itself (world/duck.cfg) was
     measured from this one and from the U.S. Geological Survey's NC_Sandy_L14_2014 (public domain).
 
+coast.s.pwl, duck.s.pwl  how far out from the beach the sea is, for the surf
+    Worked out by tools/bake.py surf from the water in the layers above.
+
 decks.pwd  bridges near the interstate and the banks up to them
     Where they are and what goes over what: Overture and OpenStreetMap, as above. How high: worked out by tools/decks.py
     from that and the heights above. Bake the roads again after baking any height near the route.

@@ -72,7 +72,7 @@ V3   sun_dir(double unixtime);                   /* unit, earth-fixed */
 enum { C_NONE, C_TREE, C_SHRUB, C_GRASS, C_CROP, C_BUILT, C_BARE, C_SNOW, C_WATER, C_WET, C_MANGROVE, C_MOSS, NCOVER };
 typedef struct {
   char name[32];
-  int kind, w, h, nmip;                 /* kind 'h' height, 'w' water, 'c' cover */
+  int kind, w, h, nmip;                 /* kind 'h' height, 'w' water, 'c' cover, 's' how far out from the beach */
   double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
   void *mip[16]; int mw[16], mh[16];
 } Layer;
@@ -203,7 +203,7 @@ double rt_less_cost(int from, int to);                  /* how much longer a fra
 int  rt_still(int w, int h, int show);                   /* another of the same view, for the average; returns how many so far */
 void rt_again(int w, int h);                             /* only the writing has changed */
 void rt_read(uint32_t *out, int stride);
-int  rt_holes(void);
+int  rt_holes(void);  int rt_sea(void);
 int  rt_pick(double x, double y, int w, int h, Pick *p);
 void rt_ground_changed(void);
 uint32_t *rt_over(int w, int h);                         /* clear glass to write on */
@@ -246,7 +246,7 @@ void runs_rewind(int n);  void runs_savepoint(const char *name);  void runs_orig
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, V_SEA, V_SWELL, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
