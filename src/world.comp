@@ -309,8 +309,8 @@ void sea_near(inout Surf s, int ids[4], float d, float sure, double la, double l
   e = max(fp, .12) * .5 + .05; r2 = clamp((swell(d + e, bend, X, Y).up - swell(max(d - e, .01), bend, X, Y).up) / (2. * e), -1.1, 1.1) * (1. - smoothstep(6., 20., fp)) * sure;
   s.n = normalize(n - (east * out_.x + north * out_.y) * r2);
   float amt = clamp(max(w.front, w.foam * .80) + .24 * (1. - smoothstep(4., 30., d)), 0., 1.) * sure, f = lace(X + fix_(3.0lf) * int64_t(floor(abs(F.sea) / TW)), Y, amt, fp); f = max(f, w.front * sure * smoothstep(.1, .45, vnoise(X, Y, 1. / .45) + w.front * .6));
-  vec3 deep = mix(vec3(.018, .036, .033), vec3(.006, .021, .030), smoothstep(60., 1300., d)); deep += vec3(.008, .045, .038) * clamp(w.up - .35, 0., 1.);      // light comes through a crest
-  s.alb = mix(sand_wet() * exp(-w.h * vec3(2.2, 1.5, 1.8)) + deep * (1. - exp(-w.h * 1.6)), vec3(.80, .82, .82) * (.62 + .5 * vnoise(X, Y, 1. / .5) * (1. - smoothstep(.2, 1.2, fp)) + .19 * smoothstep(.2, 1.2, fp)), f); s.f0 *= 1. - f; s.rough = mix(s.rough, 1., f); if (f > 0.) s.n = normalize(s.n - f * .25 * (east * (vnoise(X, Y, 1. / .3) - .5) + north * (vnoise(Y, X, 1. / .3) - .5)));
+  vec3 deep = mix(vec3(.018, .036, .033), vec3(.006, .021, .030), smoothstep(60., 1300., d)); deep += vec3(.006, .030, .024) * clamp(w.up - .35, 0., 1.) * smoothstep(.22, .5, w.up / w.h);      // light comes through a crest about to fall
+  s.alb = mix(mix(vec3(.006, .021, .030), sand_wet() * exp(-w.h * vec3(2.2, 1.5, 1.8)) + deep * (1. - exp(-w.h * 1.6)), smoothstep(0., 1., sure)), vec3(.80, .82, .82) * (.62 + .5 * vnoise(X, Y, 1. / .5) * (1. - smoothstep(.2, 1.2, fp)) + .19 * smoothstep(.2, 1.2, fp)), f); s.f0 *= 1. - f; s.rough = mix(s.rough, 1., f); if (f > 0.) s.n = normalize(s.n - f * .25 * (east * (vnoise(X, Y, 1. / .3) - .5) + north * (vnoise(Y, X, 1. / .3) - .5)));
 }
 // what each wave sends up the sand, x metres from the edge: a thin sheet with foam along its front, that stops and drains back
 void swash(inout Surf s, float x, int64_t X, int64_t Y, float fp) {
