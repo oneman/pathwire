@@ -23,7 +23,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer U32
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer F32 { float v[]; };
 struct Layer { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; };
 struct Patch { double lat0, lon0, dla, dlo; vec3 up[4]; float mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; };
-struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w; int pad; };
+struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec3 color, ink; int main_, cols, rows, text; float w, narrow; };
 struct Ent { uint64_t verts, tris; vec3 sc, color; int part0, hascolor; float alt, seed; };
 struct Cell { uint64_t verts, tris; };
 struct Block { vec3 at, e, n, u; float h, r, base, s, s2; };
@@ -399,7 +399,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   if (p.kind == 5) {
     bool z = p.axis == 122; float hh = z ? p.s.y : p.s.z, w = p.w;
     if (p.mat == 10 && min(w / 2. - abs(q.x), hh / 2. - abs(z ? q.y : q.z - hh / 2.)) < hh * .036) { if (!(z && f == 5)) s.alb = c * .7; }      // no frame round a sheet of paper
-    else if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, f == 3 ? w / 2. - q.x : q.x + w / 2., z ? hh / 2. - q.y : hh - q.z, w, hh, c); else s.alb = c * .7;
+    else if (z ? f == 5 : f == 2 || f == 3) s.alb = text_on(p, (f == 3 ? w / 2. - q.x : q.x + w / 2.) / p.narrow, z ? hh / 2. - q.y : hh - q.z, w / p.narrow, hh, c); else s.alb = c * .7;
     return;
   }
   if (p.rule == 3 && f == 5) {

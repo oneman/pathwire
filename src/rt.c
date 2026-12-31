@@ -161,7 +161,7 @@ static uint64_t tree_new(Job *j, const VkAccelerationStructureBuildSizesInfoKHR 
 /* ------------------------------------------------------------------ the layouts world.comp reads: keep them the same */
 typedef struct { double lat1, lon0, per; float scale; int w, h, nmip, wrap, pad; uint64_t mip[16]; int mw[16], mh[16]; } GLayer;
 typedef struct { double lat0, lon0, dla, dlo; float up[4][3], mx, my, wet, skirt; int hl[4], cl[4], wl[4]; uint64_t seg, cell, verts; int nseg, roof; } GPatch;
-typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3], bz[3], color[3], ink[3]; int main_, cols, rows, text; float w; int pad; } GPart;
+typedef struct { int kind, mat, rule, axis; float p[3], s[3], t[2], bx[3], by[3], bz[3], color[3], ink[3]; int main_, cols, rows, text; float w, narrow; } GPart;
 typedef struct { uint64_t verts, tris; float sc[3], color[3]; int part0, hascolor; float alt, seed; } GEnt;
 typedef struct { uint64_t verts, tris; } GCell;
 typedef struct { float at[3], e[3], n[3], u[3], h, r, base, s, s2; } GBlock;
@@ -437,7 +437,7 @@ static void part_record(const Def *d, const Part *p, const Ent *e)
   GPart *g; if (ngpart == cgpart) gpart = realloc(gpart, (cgpart = cgpart ? 2 * cgpart : 256) * sizeof *gpart); g = &gpart[ngpart++]; memset(g, 0, sizeof *g);
   g->kind = p->kind; g->mat = p->mat; g->rule = p->rule; g->axis = p->axis; g->p[0] = p->p[0]; g->p[1] = p->p[1]; g->p[2] = p->p[2]; g->s[0] = p->s[0]; g->s[1] = p->s[1]; g->s[2] = p->s[2]; g->t[0] = p->t[0]; g->t[1] = p->t[1];
   f3(g->bx, p->bx); f3(g->by, p->by); f3(g->bz, p->bz); lin3(g->color, p->color); lin3(g->ink, p->ink); g->main_ = p->color == d->main;
-  if (p->kind == P_BOARD) { const char *t; double w; size_t n; board_fit(p, e, &w, &g->cols, &g->rows, &t); g->w = w; n = strlen(t) + 1; if (ngtext + (int)n > cgtext) gtext = realloc(gtext, cgtext = 2 * (ngtext + n) + 256); g->text = ngtext; memcpy(gtext + ngtext, t, n); ngtext += n; }
+  if (p->kind == P_BOARD) { const char *t; double w; size_t n; board_fit(p, e, &w, &g->cols, &g->rows, &t); g->w = w; g->narrow = p->narrow ? p->narrow : 1; n = strlen(t) + 1; if (ngtext + (int)n > cgtext) gtext = realloc(gtext, cgtext = 2 * (ngtext + n) + 256); g->text = ngtext; memcpy(gtext + ngtext, t, n); ngtext += n; }
 }
 static void find_objects(void)
 {
