@@ -17,7 +17,7 @@
 #include "pw.h"
 
 extern double grid_lat, grid_lon;
-double world_time, time_scale = 0, sun_az = 180, sun_el = 45; int sun_fixed;
+double sea_time = 101, world_time, time_scale = 0, sun_az = 180, sun_el = 45; int sun_fixed;
 int quit, dirty = 1; double mouse_x, mouse_y; int win_w = 1280, win_h = 720;
 static char world_file[512] = "world/mine.cfg", root[512] = ".";
 static Def *making; static char *making_src; static int reading_std, quiet, depth, wiped;
@@ -35,6 +35,7 @@ Var vars[] = {
   { "hidraw", 1, 0, 1, "read the keyboard, mouse and gamepad straight from the kernel, where that is allowed (see devices)" }, { "mouse", 1, .05, 20, "how far a drag turns you" },
   { "sound", 1, 0, 1, "how loud, 0 is off" }, { "wind", 3, 0, 40, "metres a second, for what it sounds like" },
   { "sea", 1, 0, 10, "how fast the waves go, 0 stands still" }, { "swell", .9, 0, 4, "how high the waves come in to a beach on the open sea, metres" },
+  { "invert", 0, 0, 1, "1: pull the mouse down to look up" }, { "pointer", 1, 0, 1, "a cross where the mouse points, while it moves" },
 };
 
 /* ------------------------------------------------------------------ words */
@@ -721,7 +722,7 @@ void cmd_frame(double dt)
     if (!was || !G) cam.ground = g; else if (fabs(d) > h * 2e-4) { cam.ground += d * (1 - exp(-dt / (.12 * G))); dirty = 1; } else cam.ground = g;
     if (cam.walk && cam.ground + cam.up < g + fmin(cam.up, 1.7) * .5) cam.ground = g + fmin(cam.up, 1.7) * .5 - cam.up;
     was = cam.glide = 1; }
-  sound_hear(dt);
+  if (VAR(V_SEA) > 0) sea_time = 1 + fmod(sea_time - 1 + dt * VAR(V_SEA), 9 * 1024); sound_hear(dt);
   if (time_scale && !sun_fixed) { static double seen; world_time += dt * time_scale; if (fabs(world_time - seen) > 20) { seen = world_time; dirty = 1; } }
   runs_tick(dt);
 }
@@ -737,14 +738,19 @@ int cmd_complete(const char *s, char *out, size_t n)
   return hits;
 }
 
+static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static double started;
+double run_secs(void) { return mono() - started; }
 void cmd_start(void)
 {
+  started = mono();
   static const char *const K[] = { "w +forward", "s +back", "a +left", "d +right", "up +forward", "down +back", "left +left", "right +right", "q +turnleft", "e +turnright", "r +tiltup", "v +tiltdown",
     "= +in", "- +out", "space +rise", "c +sink", "g toggle grid", "l toggle labels", "b toggle buildings", "h toggle hud", "n sun now", ", sun -15m", ". sun +15m", "m mark", "t chat", "f fly", "z undo", "p shot", "u toggle sound", "x del", "y copy", "o add letter yaw=view", "k add cardstock yaw=view",
     "[ turn . -5", "] turn . 5", "tab select next", "enter goto .", "home goto shipyard 9km 20 55", "f1 help", "delete del", "mouse1 click", "1 goto yard 24m 12 70", "2 goto shipyard 2km 20 65", "3 goto williamsburg 12km 0 40", "4 goto washington 4km 80 65", "5 goto virginia 700km 0 20", "0 goto 37.5 -77 20000km 0 0", "escape select",
     "pad1 fly", "pad2 goto .", "pad3 sun now", "pad4 select next", "pad5 +sink", "pad6 +rise", "pad10 goto shipyard 9km 20 55", "padleft sun -15m", "padright sun +15m", "padup +in", "paddown +out" };
   size_t i; const char *r = getenv("PATHWIRE");
   if (r) snprintf(root, sizeof root, "%s", r);
+  if ((r = getenv("PW_SEA"))) sea_time = fmax(atof(r), 0) + 1;
   geo_init(&cam.at); geo_setd(&cam.at, 37.27, -76.7, 0); cam.dist = 20000; cam.tilt = 45; cam.fov = 50; view.fy = 700;
   { time_t t = time(NULL); int z = eastern(t) * 3600; world_time = floor((t - z) / 86400.) * 86400 + z + 10.5 * 3600; }        /* today at half past ten, eastern */
   for (i = 0; i < sizeof K / sizeof *K; i++) cmdf("bind %s", K[i]);

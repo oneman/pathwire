@@ -102,7 +102,7 @@ static inline double lerp4(double a, double b, double c, double d, double tx, do
 }
 
 /* which grids reach into each square degree, finest first, so that a place looks at no others */
-static struct { int at, n; } over[3][180][360]; static short *overs;
+static struct { int at, n; } over[4][180][360]; static short *overs;
 static inline int kind_no(int kind) { return kind == 'h' ? 0 : kind == 'w' ? 1 : kind == 'c' ? 2 : 3; }
 static inline int row_of(double la) { int y = (int)floor(la) + 90; return y < 0 ? 0 : y > 179 ? 179 : y; }
 static inline int col_of(double lo) { int x = (int)floor(lo) + 180; if (x >= 0 && x < 360) return x; x %= 360; return x < 0 ? x + 360 : x; }
@@ -111,7 +111,7 @@ static void index_layers(void)
 {
   int t, x, y, k, n = 0, cap = 1 << 18;
   overs = malloc(cap * sizeof *overs);
-  for (t = 0; t < 3; t++) for (y = 0; y < 180; y++) for (x = 0; x < 360; x++) {
+  for (t = 0; t < 4; t++) for (y = 0; y < 180; y++) for (x = 0; x < 360; x++) {
     over[t][y][x].at = n;
     if (n + nlayers > cap) overs = realloc(overs, (cap *= 2) * sizeof *overs);
     for (k = nlayers - 1; k >= 0; k--) {
@@ -139,6 +139,13 @@ static double sample(int kind, double la, double lo, double res)
   return have > 0 ? sum / have : 0;
 }
 double ground(double la, double lo, double res) { return sample('h', la, lo, res); }
+/* metres out from the beach of an open sea, less than 0 up the sand; -40 where there is none near. As surf_d() in world.comp */
+double shore_at(double la, double lo)
+{
+  double d = -40; int k, r = row_of(la), c = col_of(lo); if (!overs) return d;
+  for (k = 0; k < over[3][r][c].n; k++) { const Layer *l = &layers[overs[over[3][r][c].at + k]]; const short *s = l->mip[0]; double x, y, tx, ty, w = inside(l, la, lo, &x, &y); size_t i[4]; if (w <= 0) continue; corners(l, 0, x, y, i, &tx, &ty); d = l->scale * lerp4(s[i[0]], s[i[1]], s[i[2]], s[i[3]], tx, ty); if (w > .99) break; }
+  return d;
+}
 double water_at(double la, double lo, double res) { return sample('w', la, lo, res); }
 
 int cover_at(double la, double lo, double res)

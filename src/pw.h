@@ -104,7 +104,7 @@ int    deck_top(double lat, double lon, double *h, V3 *n);   /* how high the top
 extern Slab *slabs; extern int nslabs; extern Bridge *bridges; extern int nbridges; extern Node *slab_nodes; extern int *slab_order;
 int    data_load(const char *dir);
 double ground(double lat, double lon, double res);     /* height, m; res: how fine you need it, m */
-double water_at(double lat, double lon, double res);   /* 0..1 */
+double shore_at(double lat, double lon);  double water_at(double lat, double lon, double res);   /* 0..1 */
 int    cover_at(double lat, double lon, double res);
 int    surveyed(double lat, double lon);
 float  noise2(double x, double y);                     /* 0..1, smooth, one bump a unit; in render.c */
@@ -256,12 +256,12 @@ void chat_key(int sc, int shift, int ctrl);  void chat_draw(uint32_t *fb, int w,
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, V_SEA, V_SWELL, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, V_SEA, V_SWELL, V_INVERT, V_POINTER, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
 #define VAR(i) (vars[i].v)
-extern double world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
+extern double sea_time, world_time, time_scale; extern int sun_fixed; extern double sun_az, sun_el;
 extern int quit, dirty;
 extern double mouse_x, mouse_y; extern int win_w, win_h;
 void cmd_start(void);
@@ -279,6 +279,8 @@ void cmd_key(const char *key, int down);
 int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */
 void cmd_frame(double dt);
 void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
+double run_secs(void);                  /* since pathwire was started */
+void pointer_draw(uint32_t *px, int w, int h);      /* where the mouse is: ours, as the screen's own is hidden over the picture */
 void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
 extern int boost;                       /* shift is held: go faster */
 int  cmd_complete(const char *s, char *out, size_t n);

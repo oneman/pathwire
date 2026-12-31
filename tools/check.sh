@@ -75,6 +75,7 @@ if [ -s "$t/a.cfg" ] && tail -n +2 "$t/a.cfg" >"$t/a" && tail -n +2 "$t/b.cfg" >
 ./pathwire --bare --batch --exec "save $t/v.cfg" >/dev/null; ./pathwire "$t/v.cfg" --batch --exec "save $t/w.cfg" >/dev/null
 if tail -n +2 "$t/v.cfg" >"$t/v" && tail -n +2 "$t/w.cfg" >"$t/w" && cmp "$t/v" "$t/w"; then echo "ok     and so is the whole first world"; else echo "WRONG  save and load of virginia"; diff "$t/v" "$t/w" | head; bad=1; fi
 want "the interstate is loud from its verge" "goto 37.3013 -76.68507 5m; listen $t/s1.wav 1; listen" "road       7"
+want "surf is loud at the pier at Duck"     "eye 36.1838 -75.7517 1.7 fly 70 85; listen $t/s4.wav 2; listen" "surf       6"
 want "crickets on a night in July"         "sun 2026-07-15 23:30; goto 37.26 -76.75 3m; listen $t/s2.wav 1; listen" "crickets"
 said
 if [ "$(head -c 12 "$t/s1.wav" | tail -c 4) $(wc -c <"$t/s1.wav")" = "WAVE 192044" ]; then echo "ok     and there is a recording of it"; else echo "WRONG  the recording"; bad=1; fi

@@ -54,10 +54,13 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | [ ], x, y, z | turn it, take it away, another like it, undo |
 | , . n | sun back and on a quarter hour, sun as it is now |
 | u | sound off and on |
+| **h** | what is written over the picture off and on: the time, where you are, how long pathwire has been running, and the rest |
 | m m | measure between two places |
 | click, tab | select |
 | t | the chatbox: say something, to pathwire or to Claude |
 | \` (under escape) | the console |
+
+A drag to the right looks right and a drag up looks up. `set invert 1` turns up and down about, and `set mouse .5` turns you half as far. The screen's own cursor is hidden over the picture; a small cross shows where the mouse points while it moves, and `set pointer 0` does without.
 
 `walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
 
@@ -93,6 +96,8 @@ Every pixel is a ray sent out to see what it meets, a second one to the sun, and
 ## What you hear
 
 What there would be to hear where you are, worked out from what is there and played through PipeWire: wind in your ears, leaves, water at a shore, traffic on the big roads with single cars going by when you stand near, and crickets when the night is warm enough for them. It gets fainter with distance as it should, comes from the side it is on, and thins out with the air, so from space there is nothing.
+
+By the open sea you hear the waves you see: each one roars as it goes over, thumps as it falls on the sand, and hisses as its foam gives out, louder from the side it is on.
 
 There are no recordings; `src/sound.c` makes all of it. How loud each thing is, is a sensible guess and not a measurement.
 
