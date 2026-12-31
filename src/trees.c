@@ -46,6 +46,7 @@ static int tree_at(int64_t i, int64_t j, double kx, Tree *t, const float *seg, i
   if (q > .94f) return 0;
   t->lon = (i + .5 + (h2(i, j, 2) - .5) * .8) * GAP / kx; t->lat = (j + .5 + (h2(i, j, 3) - .5) * .8) * GAP / 111000; c = cover_at(t->lat, t->lon, 1); if (c < 0 || c >= NCOVER || q > CHANCE[c]) return 0;
   if (fabs(t->lat) > 66 || near_block(t->lat, t->lon, 3.5) || (c != C_MANGROVE && water_at(t->lat, t->lon, 1) > .45)) return 0;
+  if (c != C_TREE && c != C_MANGROVE && c != C_SHRUB && surveyed(t->lat, t->lon)) return 0;     /* no trees made up on open ground where the map is that good */
   x = (t->lon - clon) * m_per_lon(clat); y = (t->lat - clat) * m_per_lat(clat);
   for (k = 0; k < n; k++) { const float *s = seg + 12 * k; double w = fmax(s[6], s[7]) + (s[8] == 6 ? -4 : s[8] == 7 || s[8] == 8 ? -100 : 3.2); if (w > 0 && seg_d2(x, y, s[0], s[1], s[2], s[3]) < w * w) return 0; }
   if (c == C_SHRUB && h2(i, j, 9) > .03f) { t->kind = 6; t->h = 1.1f + 2.6f * h2(i >> 2, j >> 2, 10) * h2(i, j, 7) + .7f * h2(i, j, 11); t->r = 1.4f * t->h; t->turn = 2 * PI * h2(i, j, 8); return 1; }      /* a thicket, with a tree here and there */

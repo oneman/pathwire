@@ -161,6 +161,14 @@ int cover_at(double la, double lo, double res)
   return C_NONE;
 }
 
+/* is what covers a place known to 3 m or finer? Then the woods there are where they really are */
+int surveyed(double la, double lo)
+{
+  int k, r = row_of(la), c = col_of(lo); double x, y;
+  if (overs) for (k = 0; k < over[2][r][c].n; k++) { const Layer *l = &layers[overs[over[2][r][c].at + k]]; if (inside(l, la, lo, &x, &y) >= .5) return l->per > 36000; }
+  return 0;
+}
+
 /* ---- roads, rivers, borders ---- */
 static void load_lines(const char *path)
 {

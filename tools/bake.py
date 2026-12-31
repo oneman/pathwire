@@ -37,6 +37,7 @@ LAYERS = {
     'shipyard':  (36.965, 37.015, -76.475, -76.410, 10800),  # ~10 m
     'outer_banks': (35.80, 36.60, -76.60, -75.20, 1600),  # ~65 m, Duck and the sounds, up to the state line
     'duck':      (36.130, 36.240, -75.790, -75.725, 10800),  # ~10 m, the town of Duck
+    'kill_devil': (35.985, 36.050, -75.700, -75.635, 10800),  # ~10 m, Kill Devil Hills, where the Wrights flew
 }
 
 # the far side: heights from the Copernicus DEM, radar from 2010 to 2015. Over 11 of the 8000 m summits its highest
@@ -377,7 +378,7 @@ def cached(key, fn):
 
 STATES = (36.3, 39.6, -83.9, -75.0)
 CORR = LAYERS['corridor'][:4]
-LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40), LAYERS['duck'][:4]]
+LOCAL = [(37.10, 37.46, -76.95, -76.55), (36.95, 37.05, -76.50, -76.38), (38.86, 38.92, -77.08, -76.98), (37.51, 37.57, -77.47, -77.40), LAYERS['duck'][:4], LAYERS['kill_devil'][:4]]
 WHOLE = {64, 95, 395, 664, 295, 495, 195}                          # interstates whose lanes are looked up, and those of whatever joins them
 
 def numbers(r, net): return {int(x['ref']) for x in r['routes'] or [] if x.get('network') == net and (x.get('ref') or '').isdigit()}
@@ -443,12 +444,12 @@ def read_layer(name, kind):
     return np.cumsum(np.cumsum((r[:n].astype(np.uint16) | r[n:].astype(np.uint16) << 8).reshape(h, w), 1, dtype=np.uint16), 0, dtype=np.uint16).astype(np.int16) * scale, lat1, lon0, per, scale
 
 # ---------------------------------------------------------------- how far it is to the beach
-SURF = {'coast': (35.80, 36.92, -76.10, -75.20, 1600), 'duck': (36.130, 36.240, -75.790, -75.725, 10800)}      # Cape Henry to below Oregon Inlet; the town of Duck
+SURF = {'coast': (35.80, 36.92, -76.10, -75.20, 1600), 'duck': (36.130, 36.240, -75.790, -75.725, 10800), 'kill_devil': (35.985, 36.050, -75.700, -75.635, 10800)}      # Cape Henry to below Oregon Inlet; two towns
 
 def surf():
     """Where breakers are: metres out from the beach, less than 0 up the sand, -40 where there is no open sea. Run it after the layers it looks at."""
     from scipy import ndimage
-    L = [read_layer(n, 'w') for n in ('duck_beach', 'duck', 'peninsula', 'corridor', 'outer_banks', 'virginia')]       # finest first, blended as pathwire blends them
+    L = [read_layer(n, 'w') for n in ('duck_beach', 'first_flight', 'duck', 'kill_devil', 'peninsula', 'corridor', 'outer_banks', 'virginia')]       # finest first, blended as pathwire blends them
     def wet(la, lo):
         have = np.zeros((len(la), len(lo)), np.float32); s = have.copy()
         for a, lat1, lon0, per, _ in L:
@@ -466,7 +467,7 @@ def surf():
         w = wet(la, lo); s = w & ndimage.binary_dilation(far[3], iterations=2)[np.ix_(y, x)]; m, _ = ndimage.label(s); s = m == m[len(la) // 2, -1]
         d = np.where(s, ndimage.distance_transform_edt(w, step).clip(0, 1500), -ndimage.distance_transform_edt(~s, step).clip(0, 40)); d[w & ~s] = -40
         h, v = len(la) // k, len(lo) // k; write_layer(name, 's', a1, o0, p, d[:h * k, :v * k].reshape(h, k, v, k).mean((1, 3)), .1)
-    for name, field in (('duck', 'duck'), ('outer_banks', 'coast')):  # a map this coarse has the dune start in the water: no steeper than a beach is, 1 in 9
+    for name, field in (('duck', 'duck'), ('kill_devil', 'kill_devil'), ('outer_banks', 'coast')):  # a map this coarse has the dune start in the water: no steeper than a beach is, 1 in 9
         g, lat1, lon0, per, scale = read_layer(name, 'h'); f, a1, o0, q, _ = read_layer(field, 's'); la, lo = lat1 - (np.arange(g.shape[0]) + .5) / per, lon0 + (np.arange(g.shape[1]) + .5) / per
         d = ndimage.map_coordinates(f, np.meshgrid((a1 - la) * q - .5, (lo - o0) * q - .5, indexing='ij'), order=1, mode='nearest'); m = (d > -39) & (d < 0) & (g > -d / 9 + .05)
         g[m] = -d[m] / 9 + .05; print('  %s: %d places by the sea brought down' % (name, m.sum())); write_layer(name, 'h', lat1, lon0, per, g, scale)
@@ -579,7 +580,7 @@ def lines():
 
 # ---------------------------------------------------------------- buildings: data/blocks.pwb
 BLOCKS = [(36.970, 37.010, -76.465, -76.415), (37.255, 37.290, -76.725, -76.680), (37.200, 37.235, -76.795, -76.755),
-          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420), LAYERS['duck'][:4]]
+          (37.225, 37.245, -76.520, -76.495), (38.868, 38.910, -77.065, -77.000), (37.530, 37.553, -77.450, -77.420), LAYERS['duck'][:4], LAYERS['kill_devil'][:4]]
 
 def buildings():
     import shapely.wkb
