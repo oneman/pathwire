@@ -794,6 +794,16 @@ static const float *streets(void)
   b[0] = b[2] = 1e9; b[1] = b[3] = -1e9; for (n = nlines, i = 0; i < n; i++) if (lines[i].cls < 6) { b[0] = fmin(b[0], lines[i].la0); b[1] = fmax(b[1], lines[i].la1); b[2] = fmin(b[2], lines[i].lo0); b[3] = fmax(b[3], lines[i].lo1); }
   return b;
 }
+static double look_; static uint32_t looked_;                                /* how bright the last picture was, the average of log 2, and how many pixels say so */
+#define DIM (-4.)                                                            /* as bright as it has to be on the screen before eyes open wider */
+/* eyes get used to the dark: indoors by day, and a little in the shade of a wood, the picture gets brighter, by up to 32 times, in a second or two,
+   and back in less. Nothing changes in the open, at night or from high up */
+static double eyes(double expo, double day, int show_)
+{
+  static double open_, was; double t = now() * 1e-3, dt = clampd(t - was, 0, .1), want = looked_ < 1 ? open_ : clampd(DIM - look_ - log2(expo), 0, 5) * day * (1 - clampd(view.eyealt / 2000 - 1, 0, 1)); was = t;
+  if (getenv("PW_STEPS")) fprintf(stderr, "eyes: %.2f stops, want %.2f\n", look_ + log2(expo), want);
+  open_ += (want - open_) * (show_ ? 1 - exp(-dt / (want > open_ ? .8 : .3)) : 1); return exp2(open_);
+}
 /* w x h of window from rw x rh worked out. n: how many frames the eye has been still */
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
@@ -802,7 +812,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
   fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
-  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; sea_ = ((uint32_t *)fr[fi].holes.p)[1]; }
+  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; { const uint32_t *c = (uint32_t *)fr[fi].holes.p; holes_ = c[0]; sea_ = c[1]; looked_ = c[2]; if (looked_) look_ = c[3] / 64. / looked_ - 20; } }
   view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); at[2] = now(); find_woods(); } else at[2] = now(); at[3] = now(); find_objects(); find_buildings(); find_bridges(); find_all(); at[4] = now();
   memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
@@ -813,7 +823,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.swell = VAR(V_SWELL);
   g.sea = show_ && VAR(V_SEA) > 0 ? sea_time : -sea_time;
   g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
-  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
+  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); g.expo *= eyes(g.expo, d, show_); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }
   send_over(); wall_(); vkCmdResetQueryPool(cb, times, 2 * fi, 2); vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi); vkCmdFillBuffer(cb, fr[fi].holes.b, 0, 64, 0); wall_();

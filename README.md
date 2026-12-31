@@ -18,6 +18,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
 | ![Duke of Gloucester Street, Williamsburg](doc/williamsburg.jpg) | ![The Governor's Palace](doc/palace.jpg) |
 | ![The Courthouse of 1770](doc/courthouse.jpg) | ![The old town, house by house](doc/old_town.jpg) |
+| ![The church tower at Jamestown, about 1680](doc/jamestown_tower.jpg) | ![Inside the Memorial Church behind it](doc/jamestown_church.jpg) |
 | ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
 | ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Paspahegh Town beside the fort](doc/paspahegh.jpg) | ![A house with its mats rolled up](doc/paspahegh_house.jpg) |
@@ -99,6 +100,7 @@ Every pixel is a ray sent out to see what it meets, a second one to the sun, and
 * The air is the real one: how much of it there is at each height, and what it does to each colour. The blue, the haze and the sunset come out of that.
 * From Cape Henry down past Oregon Inlet the sea breaks on the beach. Swell slows as the bed comes up, stands higher, and falls over where it is too high for the depth; what is left of it runs up the sand and drains back. `set swell 2` is a rough day, `set sea 0` holds it still. While waves are in sight the graphics card keeps working, even if you do not move.
 * Trees near you stand one by one, each with its own leaves. Further off a wood is a surface with the height of its trees.
+* Go indoors by day and it is dark at first. Then your eyes get used to it.
 * One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
 
 `set shadow 0`, `set trees 0` and `set air 0` take those away, and `set fullbright 1` all the light.
@@ -220,7 +222,7 @@ A run cannot break a world: whatever in it no longer fits, because the thing it 
 * 10,043 buildings round the Mall have the height that scan measured. The museums are still the map's plain outlines, two of them with their domes, and the Korean War, Martin Luther King and Grant memorials are not here yet.
 * The old town of Williamsburg is 574 houses, stables, kitchens and privies where the map has them, each with its name. A laser scan of 2013 gave every one its walls' height, its roof's shape and pitch, its chimneys and its dormers: a typical roof is within 20 cm of the scan, and where trees hid a small one its height is a guess. The Governor's Palace, the Capitol, the Courthouse, the Magazine, Bruton Parish Church and the Wren Building are made by hand from the same scan and from descriptions of them. The fences, gates and garden walls, 23 km of them, are the map's. Windows, doors, steps and most colours are by eye, all are empty inside, and the gardens' beds and hedges are not here yet.
 * 877 other buildings round that town have the height that scan measured.
-* The west end of Jamestown Island was measured in a laser survey of 2010, at two points to a square metre: the ground, the trees, the church and its tower, the museums, and the seawall of 1901, which has the same slope all along. The palisade, walls, fences and footbridge stand where the map has them. Windows, doors, colours, the inside of the church and which way Pocahontas faces are by eye. The stone at the foot of the seawall is newer than the survey, and each piece of it is made up. The fort of 1607 itself is built again a mile up the river, in [world/james_fort.cfg](world/james_fort.cfg).
+* The west end of Jamestown Island was measured in a laser survey of 2010, at two points to a square metre: the ground, the trees, the church and its tower, the museums, and the seawall of 1901, which has the same slope all along. The palisade, walls, fences and footbridge stand where the map has them. Windows, doors, colours, the inside of the church and which way Pocahontas faces are by eye. The stone at the foot of the seawall is newer than the survey, and each piece of it is made up. Light does not go through glass here, so the church's windows have their lead but no panes, or it would be black inside. The fort of 1607 itself is built again a mile up the river, in [world/james_fort.cfg](world/james_fort.cfg).
 * John Smith is where a laser scan of 2010 has him, to about half a metre, and 20 ft high with his pedestal, as published. The words on it are the real ones. That he faces square out over the river, how much of the 20 ft is granite, and all his shapes and colours are by eye.
 * Roads in tunnels are not drawn. The Colonial Parkway goes under Williamsburg, and only its two mouths are to be seen. It and the old town's streets have no lines painted on them, as they have none.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
