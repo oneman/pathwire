@@ -1,6 +1,6 @@
 # pathwire
 
-A scientific earth dollhouse: a whole earth, drawn in software, with things of exact size standing on it.
+A scientific earth dollhouse: a whole earth, ray traced, with things of exact size standing on it.
 
 ![Washington](doc/washington.jpg)
 
@@ -17,11 +17,13 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 ## Run it
 
-    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev
+    apt install gcc make pkg-config libgmp-dev zlib1g-dev libxcb1-dev libxcb-shm0-dev libvulkan-dev glslang-tools
     make
     ./pathwire
 
 `make check` tests the numbers and the commands. The Makefile has the package names for Arch and Fedora.
+
+The graphics card draws it, by tracing rays, if it can (Vulkan 1.2 with ray queries: an RTX card, an RX 6000 or an Arc, or newer). If it cannot, or Vulkan was not there to build with, the processor draws a plainer picture. `--soft` asks for that one.
 
     ./pathwire WORLD.cfg                         start in another world
     ./pathwire --shot a.png 1920x1080 --exec "goto shipyard 2km 20 65"      a picture, no window needed
@@ -29,20 +31,38 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 
 ## Get about
 
+Everything glides. It starts and stops softly, a drag coasts on after you let go, and the speed fits your height: a crawl beside a ruler, a continent a second from space. Going to a place is a flight there. You can go right round the earth in any direction, over the poles too.
+
 | | |
 |---|---|
-| wheel | zoom, to and from what is under the cursor |
+| wheel | nearer and farther, to and from what is under the cursor |
 | left drag, right drag | slide the earth, turn round |
+| w a s d or the arrows | glide; hold shift to go faster |
+| q e, r v | turn, tilt |
+| space c, = - | up, down, in and out |
+| **f** | fly: be somewhere and look out. w goes where you look, drag to look. f again to stop |
+| 1 2 3 4 5 0 | fly to the yard, the shipyard, Williamsburg, Washington, Virginia, the whole earth |
 | o, k | a sheet of letter paper, or of cardstock, where the cursor is |
 | shift + left drag | slide what is selected |
 | [ ], x, y, z | turn it, take it away, another like it, undo |
-| w a s d, q e, r v, = - | move, turn, tilt, in and out |
-| 1 2 3 4 5 0 | the yard, the shipyard, Williamsburg, Washington, Virginia, the earth |
 | , . n | sun back and on a quarter hour, sun as it is now |
 | m m | measure between two places |
-| f | stand on the ground and walk |
 | click, tab | select |
 | \` (under escape) | the console |
+
+`walk` puts you on foot, eyes 1.7 m up. `set speed 2` goes faster, `set glide 2` is softer and `set glide 0` is not at all.
+
+While you move, sharpness gives way to speed if the machine needs it, and comes back when you stop. `set fast 0` never lets it.
+
+## The picture
+
+Every pixel is a ray sent out to see what it meets, a second one to the sun, and a third off whatever it met to find the light that comes from everywhere else. Shadows, the shade under a bus, a reflection in its windows and the colour of the sky are all that same light. Nothing is painted in to look like them.
+
+* The air is the real one: how much of it there is at each height, and what it does to each colour. The blue, the haze and the sunset come out of that.
+* Trees near you stand one by one, each with its own leaves. Further off a wood is a surface with the height of its trees.
+* One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
+
+`set shadow 0`, `set trees 0` and `set air 0` take those away, and `set fullbright 1` all the light.
 
 ## The console
 
@@ -102,8 +122,10 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/units.c   exact lengths          src/geo.c     the spheroid and the sun
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
     src/touch.c   what lies on what      src/keep.c    what you place stays
-    src/render.c  the picture            src/cmd.c     commands, keys, undo, save
-    src/con.c     console and labels     src/main.c    the window: xcb and shared memory
+    src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
+    src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
+    src/trees.c   where trees stand      src/con.c     console and labels
+    src/main.c    the window: xcb
 
 ## Not yet
 
