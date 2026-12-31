@@ -260,7 +260,7 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
 
   /* the scale: a round length at the middle of the view, in metres and in feet */
   sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
-  for (i = 0; i < 2; i++) {
+  if (!cam.walk || cam.up < 4) for (i = 0; i < 2; i++) {      /* on foot it is for what is 5 m off; flying, for nothing */
     int y = h - 16 - (1 - i) * (L + 6); 
     if (!i) { double e = pow(10, floor(log10(want))), m = want / e; len = e * (m >= 5 ? 5 : m >= 2 ? 2 : 1); len_short(len, c, sizeof c, 0); { char *z = strchr(c, '.'); if (z) { char *q = z; while (*q && *q != ' ') q++; { char *t = q; while (t > z && (t[-1] == '0' || t[-1] == '.')) { t--; if (*t == '.') break; } memmove(t, q, strlen(q) + 1); } } } best = len; }
     else {
