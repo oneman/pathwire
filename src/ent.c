@@ -74,6 +74,7 @@ Part *part_parse(int argc, char **argv, char *err, size_t nerr)
       else if (IS("yaw")) p->yaw = atof(v); else if (IS("pitch")) p->pitch = atof(v); else if (IS("roll")) p->roll = atof(v);
       else if (IS("axis")) p->axis = *v;
       else if (IS("text")) p->text = strdup(v);
+      else if (IS("narrow")) { p->narrow = atof(v); if (!(p->narrow > .05 && p->narrow < 20)) { snprintf(err, nerr, "narrow= takes a number like 0.5"); goto bad; } }
       else if (IS("rule")) p->rule = !strcmp(v, "in") ? 1 : !strcmp(v, "mm") ? 2 : !strcmp(v, "yd") ? 3 : 0;
       else { snprintf(err, nerr, "a shape has no %.*s", (int)n, a); goto bad; }
       continue;

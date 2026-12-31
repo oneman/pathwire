@@ -115,6 +115,7 @@ Things you put down with the cursor rest on what is under it: a table, a roof, a
 * The bridges within 400 m of that route are where the map has them, but the map does not say how high they are. The Wilson Bridge has its published 70 ft over the channel; for the rest it is worked out: 16 ft 6 in over what they cross, straight from end to end, and ramps no steeper than their kind of road where there is room. Railings, piers and banks are made up. Away from the route roads lie on the ground. `on=bridge` puts a thing on one.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
+* The Ford class carrier's deck, elevators, catapults, wires and island are where an overhead photo of CVN 78 has them, to about half a metre. How high things on her sides and island stand is by eye.
 
 To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mountain` where the ground is steep). Whose data it is: [data/CREDITS.txt](data/CREDITS.txt).
 
