@@ -66,6 +66,7 @@ int ent_top(const Ent *e, double la, double lo, double *h, V3 *n)
   return 1;
 }
 
+static int on_deck;                                                          /* the last thing under() found was the road on a bridge */
 static int in_outline(const Block *b, double x, double y)
 {
   int r, j, in = 0;
@@ -108,6 +109,8 @@ static int under(double x, double y, int but, Pick *p)
     g = vdot(ray, q->f.u); if (g > -1e-6) continue;
     a = (q->h - vdot(o, q->f.u)) / g; o = vmad(o, ray, a); if (a > 0 && a < best && in_outline(q, vdot(o, q->f.e), vdot(o, q->f.n))) { best = a; p->kind = 3; p->i = i; }
   }
+  if (VAR(V_ROADS) && (k = slab_under(view.eyed, ray, &a)) >= 0 && slabs[k].kind <= S_BANK && a < best) { best = a; p->kind = 4; p->i = k; }
+  on_deck = p->kind == 4;
   if (!p->kind) return 0;
   p->dist = best; p->rel = vmul(ray, best); geodetic(vadd(view.eyed, p->rel), &p->lat, &p->lon, &p->alt);
   return p->kind;
@@ -137,5 +140,18 @@ int slide(int i, double x0, double y0, double x1, double y1)
   if (b.kind == 2 && ent_top(&ents[b.i], la, lo, &h, &n)) ent_put(e, "on", ents[b.i].name);
   else if (b.kind == 3 && roof_top(la, lo, &h)) ent_put(e, "on", "roof");
   else if (!was || a.kind != b.kind || (j = ent_find(was)) < 0 || !ent_top(&ents[j], la, lo, &h, &n)) ent_put(e, "on", NULL);
+  return 1;
+}
+
+/* the same two where it may be a bridge: neither a thing nor a building */
+void set_down(Ent *e)
+{
+  Pick p; double h; V3 n; if (mouse_x < 0 || !pick(mouse_x, mouse_y, win_w, win_h, &p) || p.kind != 4) { lay(e); return; }
+  if (slabs[p.i].kind <= S_BANK && deck_top(p.lat, p.lon, &h, &n) && fabs(h - p.alt) < fmax(2 * p.dist / view.fy, .05)) ent_put(e, "on", "bridge");
+}
+int slide_over(int i, double x0, double y0, double x1, double y1)
+{
+  double h; V3 n; if (!slide(i, x0, y0, x1, y1)) return 0;
+  ent_work_out(&ents[i]); if (on_deck && deck_top(mpf_get_d(ents[i].geo.lat), mpf_get_d(ents[i].geo.lon), &h, &n)) ent_put(&ents[i], "on", "bridge");
   return 1;
 }

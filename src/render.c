@@ -125,7 +125,7 @@ int project(V3 p, double *x, double *y)
 }
 
 /* ------------------------------------------------------------------ triangles */
-enum { T_GROUND, T_ENT, T_BLOCK };
+enum { T_GROUND, T_ENT, T_BLOCK, T_SLAB };
 typedef struct {
   float x[3], y[3]; int y0, y1; double wa, wb, wc;     /* 1/z = wa x + wb y + wc */
   double ua, ub, uc, va, vb, vc;                       /* ground: place in the patch over z, the same way */
@@ -213,7 +213,7 @@ static void raster_band(int k, int tid)
 /* ------------------------------------------------------------------ the ground */
 #define N 16
 #define CELLS 20
-typedef struct { float x0, y0, x1, y1, s0, len; short cls, name; } Seg;     /* metres from the patch's middle */
+typedef struct { float x0, y0, x1, y1, s0, len, left, right; short cls; signed char lanes, ramp, up; } Seg;   /* metres from the patch's middle; how far the road goes each side of the line */
 typedef struct {
   int lev, ix, iy, built, used, want; double lat0, lon0, dla, dlo, mx, my;       /* south west corner, size, metres across */
   V3 mid; float p[(N + 1) * (N + 1)][3]; float skirt, rmax;
@@ -233,20 +233,27 @@ static const float LINE_HW[10] =   { 6.5f, 5.5f, 5.f, 4.2f, 3.6f, 3.2f, 12.f, 0,
 static const float LINE_PX[10] =   { 1.1f, .95f, .75f, .6f, .5f, .45f, .55f, .6f, .45f, .4f };   /* never thinner than this, pixels */
 static const float LINE_FAR[10] =  { 1500, 300, 70, 40, 14, 9, 900, 6000, 500, 20 };              /* gone once a pixel is this many m */
 
-static _Thread_local double road_reach;                                            /* how far off a road still matters, m */
+#define LANE 3.6576f                                                         /* 12 ft; on a ramp 16 ft */
+static void line_sides(const Line *l, float *left, float *right)             /* the lanes, then what is paved beside them: 4 ft on the left, or 10 from three lanes up, and 10 on the right */
+{
+  float h = l->lanes * (l->ramp && l->lanes == 1 ? 4.8768f : LANE) / 2;
+  if (!l->lanes) *left = *right = LINE_HW[l->cls]; else { *left = h + (l->lanes > 2 ? 3.048f : 1.2192f); *right = h + (l->ramp ? 2.4384f : 3.048f); }
+}
+
+static _Thread_local double road_reach;                                      /* how far off a road still matters, m */
 static void patch_lines(Patch *p)
 {
-  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = fmax(p->my / 80, road_reach), fine = p->my / 400, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
+  double la1 = p->lat0 + p->dla, lo1 = p->lon0 + p->dlo, px = p->my / 320, mg = fmax(p->my / 40, road_reach), fine = p->my / 400, clat = p->lat0 + p->dla / 2, clon = p->lon0 + p->dlo / 2, kx = m_per_lon(clat), ky = m_per_lat(clat);
   int i, j, c, cap = 0, pass, cnt[CELLS * CELLS + 1], k; if (p->dla > 12) return;
   for (i = 0; i < nlines; i++) {
-    const Line *l = &lines[i]; double s = 0, m = mg + 2 * LINE_HW[l->cls], mla = m / ky, mlo = m / kx;
+    const Line *l = &lines[i]; float hl, hr; line_sides(l, &hl, &hr); double s = 0, m = mg + 2 * fmaxf(hl, hr), mla = m / ky, mlo = m / kx;
     if (px > LINE_FAR[l->cls] * 1.5 || l->la1 < p->lat0 - mla || l->la0 > la1 + mla || l->lo1 < p->lon0 - mlo || l->lo0 > lo1 + mlo) continue;
     for (j = 0; j + 1 < l->n; j = k) {                                       /* k: the next point far enough off to show */
       for (k = j + 1; k + 1 < l->n && fabs(l->pt[2 * k] - l->pt[2 * j]) * ky < fine && fabs(l->pt[2 * k + 1] - l->pt[2 * j + 1]) * kx < fine; k++) ;
       const double *a = l->pt + 2 * j, *b = l->pt + 2 * k; double x0 = (a[1] - clon) * kx, y0 = (a[0] - clat) * ky, x1 = (b[1] - clon) * kx, y1 = (b[0] - clat) * ky, len = hypot(x1 - x0, y1 - y0); Seg *g;
       if (fmax(x0, x1) > -p->mx / 2 - m && fmin(x0, x1) < p->mx / 2 + m && fmax(y0, y1) > -p->my / 2 - m && fmin(y0, y1) < p->my / 2 + m && len > 0) {
         if (p->nseg == cap) p->seg = realloc(p->seg, (cap = cap ? 2 * cap : 64) * sizeof *p->seg);
-        g = &p->seg[p->nseg++]; g->x0 = x0; g->y0 = y0; g->x1 = x1; g->y1 = y1; g->len = len; g->cls = l->cls; g->name = l->name; g->s0 = fmod(s, 48.768);
+        g = &p->seg[p->nseg++]; g->x0 = x0; g->y0 = y0; g->x1 = x1; g->y1 = y1; g->len = len; g->cls = l->cls; g->lanes = l->lanes; g->ramp = l->ramp; g->up = l->up; g->left = hl; g->right = hr; g->s0 = fmod(s, 48.768);
       }
       s += len;
     }
@@ -255,7 +262,7 @@ static void patch_lines(Patch *p)
   memset(p->cellat, 0, sizeof p->cellat);
   for (pass = 0; pass < 2; pass++) {                                        /* count, then fill */
     for (i = 0; i < p->nseg; i++) {
-      Seg *g = &p->seg[i]; double m = fmax(LINE_HW[g->cls] + .5, mg), cw = p->mx / CELLS, ch = p->my / CELLS, hx = cw / 2 + m, hy = ch / 2 + m, dx = g->x1 - g->x0, dy = g->y1 - g->y0; int cx, cy;
+      Seg *g = &p->seg[i]; double m = fmax(fmaxf(g->left, g->right) + .5, mg), cw = p->mx / CELLS, ch = p->my / CELLS, hx = cw / 2 + m, hy = ch / 2 + m, dx = g->x1 - g->x0, dy = g->y1 - g->y0; int cx, cy;
       int ax = clampd(floor((fmin(g->x0, g->x1) - m + p->mx / 2) / cw), 0, CELLS - 1), bx = clampd(floor((fmax(g->x0, g->x1) + m + p->mx / 2) / cw), 0, CELLS - 1);
       int ay = clampd(floor((fmin(g->y0, g->y1) - m + p->my / 2) / ch), 0, CELLS - 1), by = clampd(floor((fmax(g->y0, g->y1) + m + p->my / 2) / ch), 0, CELLS - 1);
       for (cy = ay; cy <= by; cy++) for (cx = ax; cx <= bx; cx++) {
@@ -274,7 +281,7 @@ int ground_lines(double lat0, double lon0, double dla, double dlo, float **seg, 
   Patch p; int i, n = CELLS * CELLS + 1; memset(&p, 0, sizeof p); p.lat0 = lat0; p.lon0 = lon0; p.dla = dla; p.dlo = dlo; p.my = m_per_lat(lat0 + dla / 2) * dla; p.mx = m_per_lon(lat0 + dla / 2) * dlo;
   *seg = NULL; *cell = NULL; road_reach = 30; patch_lines(&p); road_reach = 0; if (!p.nseg) return 0;
   *seg = calloc(p.nseg, 12 * sizeof(float)); *cell = malloc((n + p.cellat[n - 1]) * sizeof(int)); memcpy(*cell, p.cellat, n * sizeof(int)); memcpy(*cell + n, p.cell, p.cellat[n - 1] * sizeof(int));
-  for (i = 0; i < p.nseg; i++) { const Seg *g = &p.seg[i]; float *f = *seg + 12 * i; f[0] = g->x0; f[1] = g->y0; f[2] = g->x1; f[3] = g->y1; f[4] = g->s0; f[5] = g->len; f[6] = f[7] = LINE_HW[g->cls]; f[8] = g->cls; }
+  for (i = 0; i < p.nseg; i++) { const Seg *g = &p.seg[i]; float *f = *seg + 12 * i; f[0] = g->x0; f[1] = g->y0; f[2] = g->x1; f[3] = g->y1; f[4] = g->s0; f[5] = g->len; f[6] = g->left; f[7] = g->right; f[8] = g->cls; f[9] = g->lanes; f[10] = g->ramp; f[11] = g->up; }
   free(p.seg); free(p.cell); return p.nseg;
 }
 
@@ -502,6 +509,22 @@ static void draw_blocks(int job_, int tid)
   }
 }
 
+/* what is seen of a slab from a pixel this many m across: railings and piers go first */
+static const float SLAB_FAR[4] = { UP * 1.25f, UP * 1.25f, .7f, 2 };
+static void draw_bridge(int i, int tid)
+{
+  static const unsigned char F[6][4] = { { 4, 5, 1, 0 }, { 5, 6, 2, 1 }, { 6, 7, 3, 2 }, { 7, 4, 0, 3 }, { 7, 6, 5, 4 }, { 0, 1, 2, 3 } };
+  const Bridge *g = &bridges[i]; V3 o = vsub(g->mid, view.eyed); Bag *b = &bag[tid]; Tri like; int j, k, f;
+  if (vlen(o) - g->r > SLAB_FAR[0] * view.fy || !in_view(o, g->r)) return;
+  o = vsub(g->at, view.eyed); memset(&like, 0, sizeof like); like.kind = T_SLAB; like.part = i;
+  for (j = g->first; j < g->first + g->n; j++) {
+    const Slab *s = &slabs[j]; V3 m = vsub(s->mid, view.eyed), q[8];
+    if (vlen(m) - s->r > SLAB_FAR[s->kind] * view.fy || !in_view(m, s->r)) continue;
+    for (k = 0; k < 8; k++) q[k] = vmad(vmad(vmad(o, g->f.e, s->c[k][0]), g->f.n, s->c[k][1]), g->f.u, s->c[k][2]);
+    like.ref = j; for (f = 0; f < 6; f++) if (!(s->skip >> f & 1)) { like.face = f; quad(b, q[F[f][0]], q[F[f][1]], q[F[f][2]], q[F[f][3]], &like, 0); }
+  }
+}
+
 /* ------------------------------------------------------------------ shadows: is anything between here and the sun? */
 #define MAXCAST 4096
 static struct { float su[MAXCAST + 16], sv[MAXCAST + 16], st[MAXCAST + 16], r[MAXCAST + 16]; int part0[MAXCAST + 1]; } cast; static int ncaster; static V3 sun_u, sun_v;
@@ -580,6 +603,19 @@ static int hit_block(const Block *g, V3 o, V3 s, double fp)
   return hit_poly2(g->pt, 1, g->ring, g->nring, ox + dx * ta, oy + dy * ta, ox + dx * tb, oy + dy * tb);
 }
 
+static int hit_slab(const Slab *g, V3 o, V3 s)                              /* o from the eye */
+{
+  static const unsigned char F[6][4] = { { 4, 5, 1, 0 }, { 5, 6, 2, 1 }, { 6, 7, 3, 2 }, { 7, 4, 0, 3 }, { 7, 6, 5, 4 }, { 0, 1, 2, 3 } }; int f, k; double t0 = 0, t1 = 1e30, a, b; const Enu e = bridges[g->of].f; V3 q[8], n, d;
+  o = vsub(vadd(view.eyed, o), bridges[g->of].at); o = v3(vdot(o, e.e), vdot(o, e.n), vdot(o, e.u)); d = v3(vdot(s, e.e), vdot(s, e.n), vdot(s, e.u));
+  for (k = 0; k < 8; k++) q[k] = v3(g->c[k][0], g->c[k][1], g->c[k][2]);
+  for (f = 0; f < 6; f++) {
+    const unsigned char *c = F[f]; n = vcross(vsub(q[c[2]], q[c[0]]), vsub(q[c[3]], q[c[1]])); a = vdot(n, vsub(o, vmul(vadd(vadd(q[c[0]], q[c[1]]), vadd(q[c[2]], q[c[3]])), .25))); b = vdot(n, d);
+    if (fabs(b) < 1e-12) { if (a > 0) return 0; } else if (b > 0) t1 = fmin(t1, -a / b); else t0 = fmax(t0, -a / b);
+    if (t0 >= t1) return 0;
+  }
+  return 1;
+}
+
 /* could anything in this branch of the tree of buildings shade something of radius r at o */
 static int reach(const Node *q, V3 o, V3 inv, double r)
 {
@@ -592,12 +628,13 @@ static int reach(const Node *q, V3 o, V3 inv, double r)
 /* what could shade the next few dozen pixels, all within r of p, sorted out once for them all */
 #define MAXNB 512
 typedef struct { V3 p; double r; int mark, last, nb, bid[MAXNB]; float bu[MAXNB], bv[MAXNB], du[MAXNB], dv[MAXNB], il[MAXNB], br[MAXNB];
+  int ns, sid[MAXNB], slast, self; float scu[MAXNB], scv[MAXNB], sct[MAXNB], sr[MAXNB];
   int ng, gid[MAXCAST], g0[MAXCAST + 1], n, id[MAXCAST]; float box[6][MAXCAST + 16]; } Near;   /* things, and for each the parts that matter with their boxes in its axes */
 static Near near_[MAXT];
 static void near_set(Near *q, V3 p, double r)
 {
   float su = vdot(p, sun_u), sv = vdot(p, sun_v), st = vdot(p, view.sun), R = r; int c, k, n = 0;
-  q->p = p; q->r = r; q->nb = 0; q->last = -1; q->ng = 0;
+  q->p = p; q->r = r; q->nb = q->ns = 0; q->last = q->slast = -1; q->ng = 0;
   if (nblocks && VAR(V_BLOCKS)) {                                            /* a building seen from the sun: an upright line with its radius round it */
     int stack[64], sp = 0; V3 o = vadd(view.eyed, p), inv = v3(1 / sunj.x, 1 / sunj.y, 1 / sunj.z); stack[sp++] = 0;
     while (sp) {
@@ -609,6 +646,18 @@ static void near_set(Near *q, V3 p, double r)
         q->bu[i] = vdot(w, sun_u); q->bv[i] = vdot(w, sun_v); q->du[i] = vdot(h, sun_u); q->dv[i] = vdot(h, sun_v); q->il[i] = 1 / (q->du[i] * q->du[i] + q->dv[i] * q->dv[i] + 1e-12f); q->br[i] = g->r * 1.01f + .006f * fmaxf(vdot(vsub(w, p), view.sun), 0);
         a = su - q->bu[i]; b = sv - q->bv[i]; m = (a * q->du[i] + b * q->dv[i]) * q->il[i]; m = m < 0 ? 0 : m > 1 ? 1 : m; x = a - m * q->du[i]; y = b - m * q->dv[i];
         if (x * x + y * y <= (q->br[i] + R) * (q->br[i] + R)) q->bid[q->nb++] = id;
+      }
+    }
+  }
+  if (nslabs && VAR(V_ROADS) && r < 24 * UP) {
+    int stack[64], sp = 0; V3 o = vadd(view.eyed, p), inv = v3(1 / sunj.x, 1 / sunj.y, 1 / sunj.z); stack[sp++] = 0;
+    while (sp) {
+      const Node *t = &slab_nodes[stack[--sp]]; if (!reach(t, o, inv, r)) continue;
+      if (!t->n) { stack[sp++] = t->kid; stack[sp++] = (int)(t - slab_nodes) + 1; continue; }
+      for (k = 0; k < t->n && q->ns < MAXNB; k++) {
+        int id = slab_order[t->kid + k], i = q->ns; const Slab *g = &slabs[id]; V3 w = vsub(g->mid, view.eyed); float a = vdot(w, sun_u), b = vdot(w, sun_v), h = vdot(w, view.sun), e = g->r + R + .006f * fmaxf(h - st, 0);
+        if (h - st < -g->r - R || g->r < r / 60 || (a - su) * (a - su) + (b - sv) * (b - sv) > e * e) continue;
+        q->sid[i] = id; q->scu[i] = a; q->scv[i] = b; q->sct[i] = h; q->sr[i] = g->r; q->ns++;
       }
     }
   }
@@ -653,6 +702,15 @@ static int shaded(V3 p, V3 s, double fp, Near *near)                         /* 
     for (i = near->g0[c]; i < n; i += 16) if (boxes16(near->box, i, o, inv, ok)) for (k = 0; k < 16 && i + k < n; k++) if (ok[k]) {
       const CastPart *g = &cpart[near->id[i + k]]; V3 q = vsub(p, g->o);
       if (g->rad >= fp * .4 && hit_part(g->p, g->e, v3(vdot(q, g->x), vdot(q, g->y), vdot(q, g->z)), g->d)) return 1;
+    }
+  }
+  if (near->ns) {
+    float st = vdot(p, view.sun); int own = near->self; const Slab *me = own >= 0 ? &slabs[own] : NULL;      /* no road shades itself: its sides are a little bent, and hit_slab() takes them for flat */
+#define MINE(id) (me && me->kind <= S_BANK && slabs[id].kind <= S_BANK && slabs[id].of == me->of && abs((id) - own) < 9)
+    if (near->slast >= 0) { if (!MINE(near->slast) && hit_slab(&slabs[near->slast], p, s)) return 1; near->slast = -1; }
+    for (c = 0; c < near->ns; c++) {
+      float a = su - near->scu[c], b = sv - near->scv[c], h = near->sct[c] - st, e = near->sr[c] + .006f * fmaxf(h, 0);
+      if (h > -near->sr[c] && a * a + b * b <= e * e && !MINE(near->sid[c]) && hit_slab(&slabs[near->sid[c]], p, s)) { near->slast = near->sid[c]; return 1; }
     }
   }
   if (near->nb && fp < 25) {
@@ -826,18 +884,38 @@ static float grid_line(double x, double fp)                                  /* 
   return on * (fmod(fabs(k), 10) == 0 ? .5f : .28f * (float)t);
 }
 
-static Col line_color(int cls, double d, double along, double fp, int name, float *a)       /* d from its middle, m */
+static inline float cov(double x, double hw, double fp)                      /* how much of a pixel fp across, x from its middle, a stripe 2 hw wide covers */
+{
+  double a = fmin(hw, x + fp / 2) - fmax(-hw, x - fp / 2); return a > 0 ? fmin(a / fp, 1) : 0;
+}
+static float dashes(double along, double fp) { double u = fmod(along, 12.192) - 1.524; return cov(u, 1.524, fp) + cov(u - 12.192, 1.524, fp); }   /* 10 ft of line, 30 of gap */
+
+static Col line_color(const Seg *g, double d, double along, double fp, float *a)      /* d: how far left of its line, m; a: how much of the pixel it covers */
 {
   static const uint32_t FAR[10] = { 0xe59a3c, 0xe9b95c, 0xf0dfa0, 0xeee9d8, 0xe6e4dc, 0xdcdad4, 0x2f5f86, 0xf4f0e6, 0xcfc9b8, 0x6b6b6b };
-  float hw = LINE_HW[cls], k = clampd((1.4 - fp) / .8, 0, 1); Col c = col(FAR[cls]); (void)name; *a = 1;
-  if (cls == 7 || cls == 8) { *a = .6f; return c; }
-  if (cls == 6) { *a = .9f; return c; }
+  int cls = g->cls, i; double least = LINE_PX[cls] * (g->ramp ? .65 : 1) * fp, l = fmax(g->left, least), r = fmax(g->right, least);
+  float k = clampd(fmax((1.4 - fp) / .8, (2500 - view.eyealt + view.ground) / 1500), 0, 1); Col c = col(FAR[cls]);      /* seen from low down it is tarmac to the horizon */
+  *a = cov(d - (l - r) / 2, (l + r) / 2, fp) * clampd((LINE_FAR[cls] - fp) / (.3 * LINE_FAR[cls]), 0, 1);
+  if (cls == 7 || cls == 8) { *a *= .6f; return c; }
+  if (cls == 6) { *a *= .9f; return c; }
+  if (cls == 9) {                                                            /* two rails 4 ft 8 1/2 in apart on sleepers in stones */
+    float q = clampd((1.2 - fp) / .8, 0, 1), t = fabs(d) < 1.3 ? cov(fmod(along, .6) - .3, .11, fp) : 0; Col s; if (q <= 0) return c;
+    s = cmix(cmul(col(0x8a8379), 1 + .35f * grit(d, along, fmax(fp, .004))), col(0x5a5048), t); s = cmix(s, col(0xa39a90), cov(fabs(d) - .7535, .036, fp)); return cmix(c, s, q);
+  }
   if (k > 0) {                                                               /* near enough to be a road, not a line on a map */
-    Col r = cmul(col(cls < 2 ? 0x6a6a69 : 0x5b5b5d), 1 + .16f * grit(d, along, fmax(fp, .002))); double e = hw - fabs(d); int dash = along < 3.048, w = 0, y = 0;
-    if (cls <= 1) { w = fabs(e - 1.8) < .06 || (fabs(d) < .06 && dash); if (e < 1.5) r = cmul(r, 1.12f); }          /* 10 ft of line, 30 ft of gap */
-    else if (cls <= 4) { y = fabs(fabs(d) - .1) < .05; w = fabs(e - .3) < .05; }
-    if (w) r = col(0xe9e9e2); if (y) r = col(0xd9a520);
-    c = cmix(c, r, k);
+    Col q = cmul(col(cls < 2 ? 0x6a6a69 : 0x5b5b5d), 1 + .16f * grit(d, along, fmax(fp, .002))); float w = 0, y = 0;
+    if (g->lanes) {                                                          /* one way: yellow on the left, white on the right, dashes between lanes */
+      double lw = g->ramp && g->lanes == 1 ? 4.8768 : LANE, h = g->lanes * lw / 2;
+      if (fabs(d) > h) q = cmul(q, 1.12f);
+      y = cov(d - h, .076, fp); w = cov(d + h, .076, fp); i = (int)floor(d / lw + g->lanes / 2. + .5);
+      if (i > 0 && i < g->lanes) w = fmaxf(w, cov(d - (i - g->lanes / 2.) * lw, .076, fp) * dashes(along, 3 * fp));
+    } else {
+      double e = g->left - fabs(d);
+      if (cls <= 1) { w = fmaxf(cov(e - 1.8, .06, fp), cov(d, .06, fp) * dashes(along, 3 * fp)); if (e < 1.5) q = cmul(q, 1.12f); }
+      else if (cls <= 4) { y = cov(fabs(d) - .1, .05, fp); w = cov(e - .3, .05, fp); }
+    }
+    q = cmix(cmix(q, col(0xe9e9e2), w), col(0xd9a520), y);
+    c = cmix(c, q, k);
   }
   return c;
 }
@@ -847,7 +925,7 @@ static double jit_la, jit_lo;                                                /* 
 
 static Col ground_color(const Tri *t, const Patch *p, double u, double v, double la, double lo, double h, double fp, float *wet, float *glow)
 {
-  double X = lo * 88000, Y = la * 111000, wt = p->wet < 2 ? p->wet : water_at(la, lo, fp / rate), dx = (u - .5) * p->mx, dy = (v - .5) * p->my; Col c; int cls, i, best = 99, bi = -1; double bd = 0, bs = 0; (void)t; (void)h;
+  double X = lo * 88000, Y = la * 111000, wt = p->wet < 2 ? p->wet : water_at(la, lo, fp / rate), dx = (u - .5) * p->mx, dy = (v - .5) * p->my; Col c; int cls, i, j; (void)t; (void)h;
   what = 1;
   if (wt > .5) { *wet = 1; c = col(0x1b3a4e); if (wt < .75 && fp < 300) c = cmix(c, col(0x4a6b66), (.75f - wt) * 1.6f); }
   else {
@@ -863,20 +941,39 @@ static Col ground_color(const Tri *t, const Patch *p, double u, double v, double
     }
   }
   if (p->nseg && VAR(V_ROADS)) {
-    int ce = (int)clampd(v * CELLS, 0, CELLS - 1) * CELLS + (int)clampd(u * CELLS, 0, CELLS - 1);
-    for (i = p->cellat[ce]; i < p->cellat[ce + 1]; i++) {
-      const Seg *g = &p->seg[p->cell[i]]; double ex = g->x1 - g->x0, ey = g->y1 - g->y0, s, d; float hw;
-      if (g->cls > best || fp > LINE_FAR[g->cls]) continue;
-      s = clampd(((dx - g->x0) * ex + (dy - g->y0) * ey) / ((double)g->len * g->len), 0, 1); d = hypot(dx - g->x0 - s * ex, dy - g->y0 - s * ey); hw = fmax(LINE_HW[g->cls], LINE_PX[g->cls] * fp);
-      if (d < hw && (g->cls < best || d < bd)) { best = g->cls; bi = p->cell[i]; bd = d; bs = g->s0 + s * g->len; }
+    const Seg *top[2] = { NULL, NULL }; double key[2] = { -1e30, -1e30 }, off[2] = { 0, 0 }, run[2] = { 0, 0 }; int ce = (int)clampd(v * CELLS, 0, CELLS - 1) * CELLS + (int)clampd(u * CELLS, 0, CELLS - 1);
+    for (i = p->cellat[ce]; i < p->cellat[ce + 1]; i++) {                    /* the two that matter most here: by kind, a ramp under its road, then by how far in we are */
+      const Seg *g = &p->seg[p->cell[i]]; double ex = g->x1 - g->x0, ey = g->y1 - g->y0, px = dx - g->x0, py = dy - g->y0, s, d, in, q;
+      if (fp > LINE_FAR[g->cls] || (g->up && fp < UP * rate)) continue;
+      s = clampd((px * ex + py * ey) / ((double)g->len * g->len), 0, 1); px -= s * ex; py -= s * ey; d = copysign(sqrt(px * px + py * py), ex * py - ey * px);
+      if ((in = fmax(d > 0 ? g->left : g->right, LINE_PX[g->cls] * fp) + fp / 2 - fabs(d)) <= 0) continue;
+      q = in - 1e5 * (2 * g->cls + g->ramp); j = q > key[0] ? 0 : q > key[1] ? 1 : 2; if (j == 2) continue;
+      if (!j) { top[1] = top[0]; key[1] = key[0]; off[1] = off[0]; run[1] = run[0]; }
+      top[j] = g; key[j] = q; off[j] = d; run[j] = g->s0 + s * g->len;
     }
-    if (bi >= 0 && !(best == 6 && *wet)) { float a; what = 32 + best; Col r = line_color(best, bd, fmod(bs, 12.192), fp, 0, &a); c = cmix(c, r, a); if (best != 6 && best < 7) *wet = 0; else if (best == 6) *wet = .4f; }
+    for (j = 1; j >= 0; j--) if (top[j] && !(top[j]->cls == 6 && *wet)) {
+      float a; what = 32 + top[j]->cls; Col r = line_color(top[j], off[j], run[j], fp, &a); c = cmix(c, r, a);
+      if (top[j]->cls == 6) *wet = .4f; else if (top[j]->cls < 7) *wet *= 1 - a;
+    }
   }
   if (VAR(V_GRID)) {
     float g; if (VAR(V_GRID) == 1) g = fmax(grid_line(la, fp / m_per_lat(la)), grid_line(lo, fp / m_per_lon(la)));
     else g = fmax(grid_line((la - grid_lat) * m_per_lat(grid_lat), fp), grid_line((lo - grid_lon) * m_per_lon(grid_lat), fp));
     c = cmix(c, col(0xfff6d8), g);
   }
+  return c;
+}
+
+/* a piece of a bridge or a bank, at q in metres from its place; steep: how far from level it is */
+static Col slab_color(const Slab *s, int face, V3 q, double fp, double flat)
+{
+  double X = s->lon * 88000 + q.x, Y = s->lat * 111000 + q.y; float g = grit(X + q.z * .7, Y - q.z * .7, fmax(fp, .003)); Col c = cmul(col(s->kind == S_RAIL ? 0xb9b5aa : 0xaaa69b), 1 + .14f * g); 
+  if (face == 5 && s->kind <= S_BANK) {
+    double ex = s->b[0] - s->a[0], ey = s->b[1] - s->a[1], l = fmax(hypot(ex, ey), 1e-6), x = q.x - s->a[0], y = q.y - s->a[1]; Seg r; float a; memset(&r, 0, sizeof r);
+    r.left = s->left; r.right = s->right; r.cls = s->cls; r.lanes = s->lanes; r.ramp = s->ramp; c = line_color(&r, (ex * y - ey * x) / l, s->s0 + (x * ex + y * ey) / l, fp, &a); what = 32 + s->cls;
+    return s->kind == S_DECK ? cmix(c, cmul(col(0x8d8b85), 1 + .16f * g), .35f * (float)clampd(1.4 - fp, 0, 1)) : c;      /* a deck is paler than the road up to it */
+  }
+  if (s->kind == S_BANK && flat > .3 && face != 1 && face != 3) { c = cmul(cover_col[C_GRASS], .85f * fmaxf(.3f, 1 + .30f * g)); c = cmix(c, cmul(col(0xa39c62), 1 + .3f * g), clampd(vnoise(X / 37, Y / 37) * 1.3 - .5, 0, .6)); }
   return c;
 }
 
@@ -911,6 +1008,10 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
           n = vnorm(vmad(vmad(vmul(f.x, g.x / (lx * lx)), f.y, g.y / (ly * ly)), f.z, g.z / (lz * lz)));
         }
         alb = part_color(e, p, t, q, real, fp, &gloss); nr->mark |= 4;
+      } else if (t->kind == T_SLAB) {
+        const Slab *s = &slabs[t->ref]; const Bridge *g = &bridges[t->part]; V3 q; what = 0;
+        z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = g->f.u; n = v3(t->n[0], t->n[1], t->n[2]); q = vsub(P, vsub(g->at, view.eyed)); q = v3(vdot(q, g->f.e), vdot(q, g->f.n), vdot(q, g->f.u)); h1 = s->msl + q.z;
+        alb = slab_color(s, t->face, q, fp * (.6 + .4 / fmax(-vdot(dir, n), .15)) * rate, vdot(n, up)); nr->mark |= what << 3;
       } else {
         static const uint32_t W[8] = { 0x9c5a45, 0xa8654c, 0xc9bda6, 0xdad4c6, 0x8f8a83, 0xb59c7c, 0xa39f98, 0x7d4a3a }; const Block *b = &blocks[t->ref]; float s = hash2(t->ref, 7), s2 = hash2(t->ref, 11); V3 q;
         z = BIAS / w; fp = z / view.fy; d = z * rl; P = vmul(ray, z); up = b->f.u; n = v3(t->n[0], t->n[1], t->n[2]); h1 = b->base; q = vsub(P, vsub(b->at, view.eyed));
@@ -922,8 +1023,8 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
       else {
         float sp = 0; V3 hv; if (nl <= 0 || L->sun[0] <= 0) lit = 0;
         else if (lit > 0 && VAR(V_SHADOW) && fp < 60) {
-          V3 q = vsub(P, nr->p); if (vdot(q, q) > nr->r * nr->r * .81 || nr->r > fp * 60) near_set(nr, vmad(P, view.r, 18 * fp), 24 * fp);
-          if (shaded(vmad(P, n, fp * .35 + 1e-6), sunj, fp, nr)) { lit = 0; nr->mark |= 1; }
+          V3 q = vsub(P, nr->p); nr->self = t->kind == T_SLAB ? t->ref : -1; if (vdot(q, q) > nr->r * nr->r * .81 || nr->r > fp * 60) near_set(nr, vmad(P, view.r, 18 * fp), 24 * fp);
+          if (shaded(vmad(P, n, fp * .35 + (t->kind == T_SLAB ? .02 : 1e-6)), sunj, fp, nr)) { lit = 0; nr->mark |= 1; }
           if (fp < .5) nr->mark |= 2;
         }
         nl = fmax(nl, 0) * lit;
@@ -978,6 +1079,7 @@ static uint32_t surface(size_t at_)                                          /* 
   t = &bag[id >> 26].t[id & 0x3ffffff];
   if (t->kind == T_GROUND) return 2;
   if (t->kind == T_ENT) { const Part *p = &defs[ents[t->ref].def].part[t->part]; if (p->rule || p->kind == P_BOARD) return 0; }
+  if (t->kind == T_SLAB) return (uint32_t)(slabs[t->ref].kind * 8 + t->face + 1) << 2 | 2;
   return ((uint32_t)t->ref * 2654435761u ^ (uint32_t)(t->part * 64 + t->face + 1) * 40503u) << 2 | 3;
 }
 static int busy(int i, int j)                                                /* do the four round this square differ: a shadow's edge, lettering, a pattern */
@@ -1077,7 +1179,7 @@ static void scene(int w, int h, double ms)
     parallel(ntodo, light_job); if (k < nshow) render_pending++;
   }
   for (i = 0; i < nthreads; i++) { bag[i].n = 0; memset(bag[i].nbin, 0, sizeof bag[i].nbin); }
-  parallel(nshow, draw_patch); parallel(nents, draw_ent); if (VAR(V_BLOCKS)) parallel((nblocks + BLOCKJOB - 1) / BLOCKJOB, draw_blocks);
+  parallel(nshow, draw_patch); parallel(nents, draw_ent); if (VAR(V_BLOCKS)) parallel((nblocks + BLOCKJOB - 1) / BLOCKJOB, draw_blocks); if (VAR(V_ROADS)) parallel(nbridges, draw_bridge);
   parallel((h + BAND - 1) / BAND, raster_band);
   view_jit(-1);
   for (render_tris = 0, i = 0; i < nthreads; i++) render_tris += bag[i].n;
@@ -1140,7 +1242,7 @@ int pick(double x, double y, int w, int h, Pick *p)
   id = ib[(size_t)iy * bw + ix]; if (id == 0xffffffffu) return 0;
   t = &bag[id >> 26].t[id & 0x3ffffff]; px = (x * bw / w - view.cx) / view.fx; py = (y * bh / h - view.cy) / view.fy; ray = vmad(vmad(view.f, view.r, px), view.u, -py);
   z = (t->kind == T_GROUND ? 1 : BIAS) / zb[(size_t)iy * bw + ix]; p->rel = vmul(ray, z); p->dist = vlen(p->rel);
-  geodetic(vadd(view.eyed, p->rel), &p->lat, &p->lon, &p->alt); p->kind = t->kind == T_GROUND ? 1 : t->kind == T_ENT ? 2 : 3; p->i = t->ref;
+  geodetic(vadd(view.eyed, p->rel), &p->lat, &p->lon, &p->alt); p->kind = t->kind == T_GROUND ? 1 : t->kind == T_ENT ? 2 : t->kind == T_SLAB ? 4 : 3; p->i = t->ref;
   if (p->kind == 2 && p->i >= nents) p->kind = 1;
   return p->kind;
 }

@@ -173,7 +173,7 @@ CMD(add)
   for (n = k; n < argc; n++) { char *v = strchr(argv[n], '='); int ok = 1; if (v) { *v = 0; ok = keyed(NULL, argv[n], v + 1); *v = '='; } if (!ok) return; }
   remember(); i = ent_new(argv[1], name); e = &ents[i];
   for (n = k; n < argc; n++) { char *v = strchr(argv[n], '='); if (v) { *v = 0; keyed(e, argv[n], v + 1); *v = '='; } else con_print("not key=value: %s", argv[n]); }
-  if (strcmp(argv[1], "link")) { int at = ent_get(e, "lat") || ent_get(e, "lon") || ent_get(e, "on"); here(la, lo, sizeof la); if (!ent_get(e, "lat")) ent_put(e, "lat", la); if (!ent_get(e, "lon")) ent_put(e, "lon", lo); if (!at && !depth) lay(e); }
+  if (strcmp(argv[1], "link")) { int at = ent_get(e, "lat") || ent_get(e, "lon") || ent_get(e, "on"); here(la, lo, sizeof la); if (!ent_get(e, "lat")) ent_put(e, "lat", la); if (!ent_get(e, "lon")) ent_put(e, "lon", lo); if (!at && !depth) set_down(e); }
   changed();
   if (!depth) { const char *on = ent_get(&ents[i], "on"); int tiny = view.w && defs[ents[i].def].npart && ents[i].r * view.fy < 4 * vlen(vadd(fix_sub(&ents[i].fix, &view.eye), ents[i].mid)); sel = i; con_print("added %s%s%s%s", ents[i].name, on ? " on " : "", on ? on : "", tiny ? ", too small to see from here (enter goes to it)" : ""); }
 }
@@ -184,7 +184,7 @@ CMD(copy)
   if (argc > 2 && !strchr(argv[2], '=') && ent_find(argv[2]) >= 0) { con_print("there is already a %s", argv[2]); return; }
   remember(); j = ent_new(defs[ents[i].def].name, argc > 2 && !strchr(argv[2], '=') ? argv[2] : NULL);
   for (k = 0; k < ents[i].nkv; k++) ent_put(&ents[j], ents[i].kv[k].k, ents[i].kv[k].v);
-  here(la, lo, sizeof la); ent_put(&ents[j], "lat", la); ent_put(&ents[j], "lon", lo); if (!depth) lay(&ents[j]);
+  here(la, lo, sizeof la); ent_put(&ents[j], "lat", la); ent_put(&ents[j], "lon", lo); if (!depth) set_down(&ents[j]);
   for (k = 2; k < argc; k++) { char *v = strchr(argv[k], '='); if (v) { *v = 0; keyed(&ents[j], argv[k], v + 1); *v = '='; } }
   sel = j; con_print("copied %s to %s", ents[i].name, ents[j].name); changed();
 }
@@ -236,7 +236,7 @@ CMD(slide)
   int i, more = argc > 6 && !strcmp(argv[6], "more"); NEED(6, "slide NAME X0 Y0 X1 Y1      as far as the cursor went from one pixel to the other, onto whatever is under it") if ((i = which(argv[1])) < 0) return;
   if (ents[i].link) return;
   if (!more) remember();
-  if (slide(i, atof(argv[2]), atof(argv[3]), atof(argv[4]), atof(argv[5]))) changed();
+  if (slide_over(i, atof(argv[2]), atof(argv[3]), atof(argv[4]), atof(argv[5]))) changed();
 }
 CMD(turn) { int i; char b[32]; NEED(3, "turn NAME DEGREES     clockwise") if ((i = which(argv[1])) < 0) return; remember(); snprintf(b, sizeof b, "%.10g", fmod(ents[i].yaw + atof(argv[2]) + 720, 360)); ent_put(&ents[i], "yaw", b); changed(); }
 /* array NAME COUNT EAST NORTH: a row of copies */

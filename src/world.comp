@@ -27,15 +27,17 @@ struct Part { int kind, mat, rule, axis; vec3 p, s; vec2 t; vec3 bx, by, bz; vec
 struct Ent { uint64_t verts, tris; vec3 sc, color; int part0, hascolor; float alt, seed; };
 struct Cell { uint64_t verts, tris; };
 struct Block { vec3 at, e, n, u; float h, r, base, s, s2; };
+struct Slab { vec3 at, e, n, u; vec2 a, b; float s0, left, right, alt, x, y, lit; int kind, cls, lanes, ramp, of_; };      // a piece of a bridge (0), of the bank up to one (1), a railing (2) or a pier (3)
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Layers { Layer v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Patches { Patch v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Parts { Part v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Ents { Ent v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Cells { Cell v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Blocks { Block v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Slabs { Slab v[]; };
 
 layout(binding = 0, scalar) uniform FB {
-  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees;
+  uint64_t layers, patches, parts, ents, cells, blocks, text, font, blue, over, trees, slabs, spans;
   double grid_lat, grid_lon, grid_ky, grid_kx;
   vec3 r, u, f, pr, pu, pf, deye;             // this frame's axes and the last one's; how far the eye has come
   vec4 k, pk;                                  // fx fy cx cy
@@ -199,7 +201,7 @@ int cover_at(int ids[4], double la, double lo, float res) {
 }
 
 // ------------------------------------------------------------------ rays
-struct Hit { float t; int kind, id, prim; vec2 b; mat4x3 m; };          // kind 0 nothing, 1 ground, 2 object, 3 buildings, 4 tree
+struct Hit { float t; int kind, id, prim; vec2 b; mat4x3 m; };          // kind 0 nothing, 1 ground, 2 object, 3 buildings, 4 tree, 5 bridge
 Hit closest(vec3 o, vec3 d, float t0, float t1, uint mask) {
   Hit h; rayQueryEXT q; h.kind = 0; h.t = FAR; rayQueryInitializeEXT(q, world, gl_RayFlagsOpaqueEXT, mask, o, t0, d, t1);
   while (rayQueryProceedEXT(q)) {}
@@ -225,7 +227,8 @@ float grid_line(double x, float fp) {
   return on * (abs(k - 10.0lf * floor(k / 10.0lf + .5lf)) < .5lf ? .5 : .28 * t);
 }
 // a road, as one stretch of its line: how far the paving goes each side, lanes > 0 for one way
-struct Seg { vec2 a, b; float s0, len, left, right, cls, lanes, ramp, pad; };
+const float UP = 3.5;                                               // on_: it is on a bridge, which is drawn up there unless a pixel is more than this many m; as in pw.h
+struct Seg { vec2 a, b; float s0, len, left, right, cls, lanes, ramp, on_; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Segs { Seg v[]; };
 float cov(float x, float hw, float fp) { return clamp((min(hw, x + fp / 2.) - max(-hw, x - fp / 2.)) / fp, 0., 1.); }     // how much of a pixel fp across a stripe 2 hw wide covers
 float dashes(float along, float fp) { float u = mod(along, 12.192) - 1.524; return cov(u, 1.524, fp) + cov(u - 12.192, 1.524, fp); }
@@ -234,6 +237,10 @@ vec3 line_color(Seg g, float d, float along, float fp, out float a) {          /
   a = cov(d - (l - r) / 2., (l + r) / 2., fp) * clamp((LINE_FAR[cls] - fp) / (.3 * LINE_FAR[cls]), 0., 1.);
   if (cls == 7 || cls == 8) { a *= .6; return c; }
   if (cls == 6) { a *= .9; return c; }
+  if (cls == 9) {                                                   // two rails 4 ft 8 1/2 in apart on sleepers in stones
+    float q = clamp((1.2 - fp) / .8, 0., 1.), t = abs(d) < 1.3 ? cov(mod(along, .6) - .3, .11, fp) : 0.; if (q <= 0.) return c;
+    vec3 s = mix(lin(0x8a8379u) * (1. + .35 * grit(double(d), double(along), max(fp, .004))), lin(0x5a5048u), t); return mix(c, mix(s, lin(0xa39a90u), cov(abs(d) - .7535, .036, fp)), q);
+  }
   if (k > 0.) {
     vec3 q = lin(cls < 2 ? 0x626261u : 0x545456u) * (1. + .16 * grit(double(d), double(along), max(fp, .002))); float w = 0., y = 0.;
     if (g.lanes > 0.) {                                             // yellow on the left, white on the right, dashes between lanes
@@ -326,7 +333,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
     U32 cell = U32(p.cell); Segs SS = Segs(p.seg); vec2 at = (uv - .5) * vec2(p.mx, p.my), key = vec2(-1e30), off = vec2(0), run = vec2(0); ivec2 ci = ivec2(clamp(uv * 20., vec2(0), vec2(19))), top = ivec2(-1); int ce = ci.y * 20 + ci.x; float lamp = 0., lit = cls == 5 && F.moon > 0. ? 1. : 0.;
     if (F.moon > 0.) for (int i = 0; i < 4 && lit == 0.; i++) { double q = (i & 1) == 0 ? .0015lf : -.0015lf; if (cover_at(p.cl, i > 1 ? la + q : la, i > 1 ? lo : lo + q, fp) == 5) lit = 1.; }      // or a town close by: trees on a street hide it from the map
     for (uint i = cell.v[ce]; i < cell.v[ce + 1]; i++) {            // the two that matter most here: by kind, a ramp under its road, then by how far in we are
-      int id = int(cell.v[401u + i]); Seg g = SS.v[id]; int c = int(g.cls); if (fp > LINE_FAR[c]) continue; vec2 e = g.b - g.a, w = at - g.a; float t = clamp(dot(w, e) / (g.len * g.len), 0., 1.), dd, in_, q; w -= t * e;
+      int id = int(cell.v[401u + i]); Seg g = SS.v[id]; int c = int(g.cls); if (fp > LINE_FAR[c] || (g.on_ > 0. && fp < UP)) continue; vec2 e = g.b - g.a, w = at - g.a; float t = clamp(dot(w, e) / (g.len * g.len), 0., 1.), dd, in_, q; w -= t * e;
       dd = length(w) * (e.x * w.y - e.y * w.x < 0. ? -1. : 1.);
       if (lit > 0. && c < 6 && fp < 30.) {                          // a lamp every 80 feet, on one side and then the other, 7 m up
         float n = floor((g.s0 + t * g.len) / 24.384); vec2 u = e / g.len, v = vec2(-u.y, u.x);
@@ -435,6 +442,21 @@ void building(inout Surf s, Hit h, vec3 d) {
   }
 }
 
+void bridge(inout Surf s, Hit h, vec3 d) {
+  Cells CC = Cells(F.spans); Cell c = CC.v[h.id]; uint id = U32(c.tris).v[h.prim]; int f = int(id >> 28); Slabs SS = Slabs(F.slabs); Slab b = SS.v[id & 0xfffffffu]; float fp = s.fp;
+  vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y - b.at, q = vec3(dot(o, b.e), dot(o, b.n), dot(o, b.u));
+  s.up = b.u; s.alt = b.alt + q.z; s.n = normalize(cross(v1 - v0, v2 - v0)); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((b.of_ * 37 + b.kind * 7 + (f == 5 ? 3 : f == 4 ? 1 : 0)) & 0x3fff); s.lift = max(fp * .35, .002);
+  double X = double(b.x + q.x), Y = double(b.y + q.y), Z = double(q.z * .7); fp *= .6 + .4 / max(-dot(d, s.n), .15); float g = grit(X + Z, Y - Z, max(fp, .003));
+  if (f == 5 && b.kind < 2) {                                       // a road
+    vec2 e = b.b - b.a, w = q.xy - b.a; float l = max(length(e), 1e-6), a, dd = (e.x * w.y - e.y * w.x) / l, at = dot(w, e) / l; Seg r = Seg(b.a, b.b, b.s0, l, b.left, b.right, float(b.cls), float(b.lanes), float(b.ramp), 1.);
+    s.alb = line_color(r, dd, b.s0 + at, fp, a); s.id = 3 + b.cls; if (b.kind == 0) s.alb = mix(s.alb, lin(0x8d8b85u) * (1. + .16 * g), .35 * clamp(1.4 - fp, 0., 1.));      // a deck is paler than the road up to it
+    if (b.lit > 0. && F.moon > 0. && b.cls < 6) { float n = floor((b.s0 + at) / 24.384), lamp = 0.; for (int j = -1; j <= 1; j++) { float m = n + float(j), si = mod(m, 2.) < .5 ? 1. : -1.; vec2 z = vec2(b.s0 + at - (m + .5) * 24.384, dd - si * ((si > 0. ? b.left : b.right) + 1.)); lamp += max(1.028 * pow(1. + dot(z, z) / 49., -1.5) - .028, 0.); } s.own = .17 * lamp * F.moon * vec3(1., .70, .36); }
+    return;
+  }
+  if (b.kind == 1 && dot(s.n, b.u) > .3 && f != 1 && f != 3) s.alb = mix(lin(COVER[3]) * .85 * max(.3, 1. + .3 * g), lin(0xa39c62u) * (1. + .3 * g), clamp(vnoise(fix_(X), fix_(Y), 1. / 37.0) * 1.3 - .5, 0., .6));      // grass
+  else s.alb = lin(b.kind == 2 ? 0xb9b5aau : 0xaaa69bu) * (1. + .14 * g);
+}
+
 void tree(inout Surf s, Hit h, vec3 d) {
   Cells CC = Cells(F.trees); Cell c = CC.v[h.id & 7]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
   vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, (h.id & 7) > 2 ? .62 : .55); mat3 m = mat3(h.m);
@@ -445,7 +467,7 @@ void tree(inout Surf s, Hit h, vec3 d) {
 
 Surf surface(Hit h, vec3 o, vec3 d, float fp, bool plain) {
   Surf s; s.p = o + d * h.t; s.fp = fp; s.own = vec3(0); s.f0 = vec3(0); s.rough = 1.; s.lift = 1e-6; s.n = s.up = F.up; s.g = vec3(0); s.alb = vec3(.5); s.id = 0; s.alt = 0.; s.thin = 0.;
-  if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else if (h.kind == 3) building(s, h, d); else tree(s, h, d);
+  if (h.kind == 1) ground(s, h, d, plain); else if (h.kind == 2) object(s, h, d); else if (h.kind == 3) building(s, h, d); else if (h.kind == 5) bridge(s, h, d); else tree(s, h, d);
   if (s.g == vec3(0)) s.g = s.n;
   s.lift += length(s.p) * 1.5e-6; s.alb = clamp(s.alb, vec3(0), vec3(.95));
   return s;
