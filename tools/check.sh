@@ -61,5 +61,10 @@ said
 if [ -s "$t/a.cfg" ] && tail -n +2 "$t/a.cfg" >"$t/a" && tail -n +2 "$t/b.cfg" >"$t/b" && cmp "$t/a" "$t/b"; then echo "ok     saved, loaded and saved again is the same"; else echo "WRONG  save and load"; diff "$t/a.cfg" "$t/b.cfg" | head; bad=1; fi
 ./pathwire --batch --exec "save $t/v.cfg" >/dev/null; ./pathwire "$t/v.cfg" --batch --exec "save $t/w.cfg" >/dev/null
 if tail -n +2 "$t/v.cfg" >"$t/v" && tail -n +2 "$t/w.cfg" >"$t/w" && cmp "$t/v" "$t/w"; then echo "ok     and so is the whole first world"; else echo "WRONG  save and load of virginia"; diff "$t/v" "$t/w" | head; bad=1; fi
+want "the interstate is loud from its verge" "goto 37.3013 -76.68507 5m; listen $t/s1.wav 1; listen" "road       7"
+want "crickets on a night in July"         "sun 2026-07-15 23:30; goto 37.26 -76.75 3m; listen $t/s2.wav 1; listen" "crickets"
+said
+if [ "$(head -c 12 "$t/s1.wav" | tail -c 4) $(wc -c <"$t/s1.wav")" = "WAVE 192044" ]; then echo "ok     and there is a recording of it"; else echo "WRONG  the recording"; bad=1; fi
+if ./pathwire --batch --exec "goto 37.3 -76.7 8000km; listen $t/s3.wav 1; listen" | grep -q " dB"; then echo "WRONG  a sound in space"; bad=1; else echo "ok     space is silent"; fi
 want "a flight all over with no holes in the ground" "tryout" " 0 with holes"
 exit $bad

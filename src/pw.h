@@ -231,7 +231,7 @@ Base *keep_which(void);  void keep_use(Base *b);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
-enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, NVAR };
+enum { V_GRID, V_ROADS, V_BLOCKS, V_LABELS, V_SHADOW, V_FULLBRIGHT, V_WIRE, V_AA, V_FOV, V_HUD, V_RELIEF, V_AIR, V_FAST, V_SPEED, V_CONSCALE, V_GLIDE, V_TREES, V_HIDRAW, V_MOUSE, V_SOUND, V_WIND, NVAR };
 int eastern(double utc);
 extern int shooting;
 extern Var vars[];
@@ -244,6 +244,7 @@ void cmd(const char *line);             /* run one line, as if typed */
 void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int  cmd_file(const char *path);
 void cmd_key(const char *key, int down);
+int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */
 void cmd_frame(double dt);
 void cmd_live(void);                    /* from here on movement glides; before that everything happens at once */
 void cmd_let_go(double since);          /* the mouse has stopped dragging, since seconds after it last moved: coast */
@@ -259,6 +260,13 @@ void con_key(int sc, int shift, int ctrl);  /* set 1 scancode */
 void con_page(int d);
 void con_draw(uint32_t *fb, int w, int h);
 void hud_draw(uint32_t *fb, int w, int h, int samples);
+
+/* ---- sound.c: what you would hear where the eye is ---- */
+int  sound_start(void);  void sound_stop(void);          /* the player, PipeWire; 0: there is none */
+void sound_hear(double dt);                              /* look round and set how loud each kind of thing is */
+void sound_make(float *lr, int n);                       /* n samples, left and right */
+int  sound_wav(const char *path, double secs);
+void sound_say(void);  const char *sound_state(void);
 
 /* ---- png.c ---- */
 int png_write(const char *path, const uint32_t *px, int w, int h);

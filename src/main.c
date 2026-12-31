@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <xcb/shm.h>
 #include <xcb/xcb.h>
+#include "hid.h"
 #include "keys.h"
 #include "pw.h"
 
@@ -70,8 +71,18 @@ static const char *key_name(int k, char *b)
   return "";
 }
 
-static int drag, dragged, new_w, new_h; static double dx0, dy0, moved_at; static unsigned char down[256];
+static int focus, drag, dragged, new_w, new_h; static double dx0, dy0, moved_at, raw_at; static unsigned char down[256];
 static void let_go(void) { int k; char b[8]; boost = 0; for (k = 0; k < 256; k++) if (down[k]) { down[k] = 0; cmd_key(key_name(k, b), 0); } }
+
+/* what comes straight from the devices: the keys that move you, how far the mouse went while a drag turns you (so the edge
+   of the screen does not stop it), and a gamepad. See hid.c */
+static int  raw_wants(int c) { char b[8]; return !con_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
+static void raw_key(int c, int dn) { char b[8]; if (c == 42 || c == 54) { boost = dn; return; } if (down[c] == dn) return; down[c] = dn; cmd_key(key_name(c, b), dn); }
+static void raw_move(int dx, int dy) { double k = .25 * VAR(V_MOUSE); if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); cmdf("orbit %g %g", dx * k, (cam.walk ? -dy : dy) * -k); }
+static void raw_stick(const double *s) { cmdf("stick %.3f %.3f %.3f %.3f %.3f", s[0], s[1], s[2], s[3], s[4]); }
+static const HidTo RAW = { raw_wants, raw_key, raw_move, raw_stick, cmd_key };
+static void raw(void) { if (focus && VAR(V_HIDRAW)) { hid_focus(1); hid_poll(); } }
+static void rest(int ms) { struct pollfd fd[17] = { { xcb_get_file_descriptor(xc), POLLIN, 0 } }; poll(fd, 1 + hid_fds(fd + 1, 16), ms); }      /* until something happens */
 
 static void event(xcb_generic_event_t *ev)
 {
@@ -81,15 +92,16 @@ static void event(xcb_generic_event_t *ev)
   case XCB_EXPOSE: dirty |= 2; break;
   case XCB_CONFIGURE_NOTIFY: { xcb_configure_notify_event_t *c = (void *)ev; if (c->width > 15 && c->height > 15) { new_w = c->width; new_h = c->height > 8000 ? 8000 : c->height; } break; }
   case XCB_CLIENT_MESSAGE: if (((xcb_client_message_event_t *)ev)->data.data32[0] == wm_delete) quit = 1; break;
-  case XCB_FOCUS_OUT: let_go(); break;
-  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0) break;
+  case XCB_FOCUS_IN: focus = 1; break;
+  case XCB_FOCUS_OUT: focus = 0; hid_focus(0); let_go(); break;
+  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0 || (focus && hid_took(c) && !con_open)) break;
     if (c == 42 || c == 54) boost = 1;
     if (c == 41) { con_open = !con_open; let_go(); dirty |= 2; break; }        /* the key under escape */
     if (con_open) { if (c == 1) { con_open = 0; dirty |= 2; } else con_key(c, sh, ct); break; }
     if (ct && c == 16) { quit = 1; break; }
     if (ct && c == 31) { cmd("save"); break; }
     down[c] = 1; cmd_key(key_name(c, b), 1); break; }
-  case XCB_KEY_RELEASE: { int c = ((xcb_key_release_event_t *)ev)->detail - 8; if (c == 42 || c == 54) boost = 0; if (c >= 0 && down[c]) { down[c] = 0; cmd_key(key_name(c, b), 0); } break; }
+  case XCB_KEY_RELEASE: { int c = ((xcb_key_release_event_t *)ev)->detail - 8; if (c < 0 || (focus && hid_took(c))) break; if (c == 42 || c == 54) boost = 0; if (c >= 0 && down[c]) { down[c] = 0; cmd_key(key_name(c, b), 0); } break; }
   case XCB_BUTTON_PRESS: { xcb_button_press_event_t *p = (void *)ev; mouse_x = p->event_x; mouse_y = p->event_y;
     if (p->detail == 4 || p->detail == 5) { if (con_open) con_page(p->detail == 4 ? 3 : -3); else cmdf("zoom %g %g %g", p->detail == 4 ? 1.25 : 1 / 1.25, mouse_x, mouse_y); break; }
     if (p->detail <= 3) { drag = p->detail == 1 && (p->state & XCB_MOD_MASK_SHIFT) && sel >= 0 ? 4 : p->detail; dragged = 0; dx0 = mouse_x; dy0 = mouse_y; } break; }
@@ -98,7 +110,7 @@ static void event(xcb_generic_event_t *ev)
     if (!drag || (!dragged && hypot(mouse_x - dx0, mouse_y - dy0) < 4)) break;
     moved_at = now(); { int more = dragged; if (!dragged) { dragged = 1; dx = mouse_x - dx0; dy = mouse_y - dy0; }
     if (drag == 4) { if (sel >= 0) cmdf("slide . %g %g %g %g%s", mouse_x - dx, mouse_y - dy, mouse_x, mouse_y, more ? " more" : ""); break; } }
-    if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else cmdf("orbit %g %g", dx * .25, (cam.walk ? -dy : dy) * -.25);
+    if (drag == 1 && !cam.walk) cmdf("pan %g %g", -dx, dy); else if (now() - raw_at > .1) cmdf("orbit %g %g", dx * .25 * VAR(V_MOUSE), (cam.walk ? -dy : dy) * -.25 * VAR(V_MOUSE));
     break; }
   case 0: { xcb_generic_error_t *e = (void *)ev; fprintf(stderr, "pathwire: X error %d (request %d)\n", e->error_code, e->major_code); break; }
   }
@@ -110,12 +122,12 @@ static void stop(int n) { quit = 1; signal(n, SIG_DFL); }                    /* 
    worked out and the last few frames fill in the rest; once nothing moves every pixel is, over and over, and averaged */
 static void rt_loop(int trace)
 {
-  double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 };
+  double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev;
   while (!quit && !xcb_connection_has_error(xc) && !rt_lost()) {
-    int moved; while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
+    int moved; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
     t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
-    if (!moved && !(dirty & 2) && n >= most) { poll(&fd, 1, 30); continue; }
+    if (!moved && !(dirty & 2) && n >= most) { rest(30); continue; }
     if (moved || n < most || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
@@ -163,16 +175,17 @@ int main(int argc, char **argv)
   if (batch) { rt_stop(); return 0; }
   if (!open_window()) return 1;
   if (rt >= 0 && rt_start(xc, win, rt)) con_print("ray tracing on %s", rt_name);
+  if (VAR(V_SOUND) > 0) sound_start();
   signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
   con_print("pathwire. The key under escape opens the console; f1 or help lists what it knows.");
-  cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
+  hid_start(&RAW); cmd_live(); new_w = win_w; new_h = win_h; if (rt_on) { rt_loop(trace); i = rt_lost(); if (!i) { keep_now(0); xcb_unmap_window(xc, win); xcb_flush(xc); } /* gone at once; the driver can take a few seconds to finish */ if (!i) sound_stop(); rt_stop(); if (!i) { xcb_disconnect(xc); return 0; } con_print("the graphics card gave up, so the processor draws from here"); dirty |= 1; new_w = win_w; new_h = win_h; }
   for (last = now(); !quit; ) {
-    xcb_generic_event_t *ev; struct pollfd fd = { xcb_get_file_descriptor(xc), POLLIN, 0 }; double t = now(), dt; int show = 0;
-    while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
+    xcb_generic_event_t *ev; double t = now(), dt; int show = 0;
+    raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (xcb_connection_has_error(xc)) break;
-    if (shm_busy) { poll(&fd, 1, 5); continue; }                             /* the last picture is still on its way out */
+    if (shm_busy) { rest(5); continue; }                             /* the last picture is still on its way out */
     if (new_w != win_w || new_h != win_h) { buffers(new_w, new_h); fresh = 1; }
-    if ((dirty & 1 || pending) && t - drawn < .007) { poll(&fd, 1, 1); continue; }     /* faster than any screen */
+    if ((dirty & 1 || pending) && t - drawn < .007) { rest(1); continue; }     /* faster than any screen */
     dt = fmin(t - last, .1); last = t; cmd_frame(dt);
     if (dirty & 1 || pending) {
       /* something moves: each frame has about a screen's refresh to be made in, so work out fewer pixels on a slow machine. The
@@ -184,7 +197,7 @@ int main(int argc, char **argv)
       if (quick > patience) { q--; quick = 0; sharper = t; }
     } else if (t - still > .05 && n < VAR(V_AA)) {                           /* nothing does: make it as good as it gets, a slice at a time */
       int m = render_slow(scene, win_w, win_h, win_w, fresh, 9); fresh = 0; if (m) { n = m; show = 1; }
-    } else if (!(dirty & 2)) { poll(&fd, 1, n < VAR(V_AA) ? 4 : 30); continue; }
+    } else if (!(dirty & 2)) { rest(n < VAR(V_AA) ? 4 : 30); continue; }
     if (dirty & 2) { dirty &= ~2; show = 1; }
     if (!show) continue;
     memcpy(fb, scene, (size_t)win_w * win_h * 4); drawn = t;
@@ -193,6 +206,6 @@ int main(int argc, char **argv)
     present();
     if (trace) fprintf(stderr, "%.1f ms, %.1f drawing, %.1f of it pixels, sharpness -%d, %d new, %d patches, %d\n", (now() - t) * 1e3, render_ms, render_shade_ms, q, pending, render_patches, n);
   }
-  keep_now(0); xcb_disconnect(xc);
+  keep_now(0); sound_stop(); xcb_disconnect(xc);
   return 0;
 }
