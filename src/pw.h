@@ -121,7 +121,7 @@ int    tree_mesh(int kind, float (**v)[3], uint32_t **info);
 
 /* ---- ent.c: what is on it ---- */
 enum { P_BOX, P_TAPER, P_CYL, P_BALL, P_PRISM, P_BOARD, P_LOFT };
-enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, NMAT };
+enum { M_PLAIN, M_STEEL, M_BRICK, M_CONCRETE, M_ASPHALT, M_WOOD, M_GLASS, M_WINDOWS, M_MARBLE, M_RUBBER, M_PAPER, M_LATTICE, M_GLOW, NMAT };
 extern const char *const MAT_NAME[NMAT];
 typedef struct {
   int kind, mat, rule;                   /* rule: 1 inches in 1/16, 2 millimetres, 3 yards painted across a field */
@@ -244,6 +244,14 @@ int  runs_recording(void);  int runs_playing(void);  int runs_say(char *out, siz
 int  runs_find(const char *s, int zero);  void runs_list(void);
 void runs_play(int n, double speed);  void runs_frame(double dt);  void runs_stop(void);
 void runs_rewind(int n);  void runs_savepoint(const char *name);  void runs_origin(const char *s);
+
+/* ---- guide.c: a thing that leads you somewhere ---- */
+extern int guide_asked;                            /* somebody said guide or follow: with --bare nothing leads before that */
+extern double guide_near;                          /* the eye has to see things this near, whatever its height */
+void guide_frame(double dt);                       /* once a frame, after everything else that moves you */
+int  guide_leading(void);  int guide_riding(void); /* which entity is leading, -1 none; is it taking you along */
+int  guide_say(char *out, size_t n);               /* where to, and how far */
+void guide_ride(int on);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;

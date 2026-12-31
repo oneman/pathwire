@@ -19,6 +19,7 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
 | ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Paspahegh Town beside the fort](doc/paspahegh.jpg) | ![A house with its mats rolled up](doc/paspahegh_house.jpg) |
+| ![John Smith on Jamestown Island, and who leads there](doc/john_smith.jpg) | ![The way there, from the far side of the earth](doc/guide.jpg) |
 | ![Standard objects](doc/yard.jpg) | ![A steel ruler](doc/ruler.jpg) |
 | ![Everest, from the south](doc/everest.jpg) | ![K2](doc/k2.jpg) |
 
@@ -48,6 +49,7 @@ Everything glides. It starts and stops softly, a drag coasts on after you let go
 | q e, r v | turn, tilt |
 | space c, = - | up, down, in and out |
 | **f** | fly: be somewhere and look out. w goes where you look, drag to look. f again to stop |
+| **j** | have the one who leads take you there; j again, or moving, stops it |
 | 1 2 3 4 5 0 | fly to the yard, the shipyard, Williamsburg, Washington, Virginia, the whole earth |
 | o, k | a sheet of letter paper, or of cardstock, where the cursor is |
 | shift + left drag | slide what is selected |
@@ -77,6 +79,12 @@ A gamepad works, and a drag that turns you is not stopped by the edge of the scr
 `bind pad1 ...` changes a button, as `bind` does for keys. An Xbox pad on a cable does not speak hid and is not seen; over Bluetooth it is.
 
 The keyboard can be read this way too, but then so can any program you run read what you type on it, so its line comes with a warning and you lose little without it. pathwire takes only the keys that move you from there, only while its window has the keyboard; everything typed comes from the window. `set hidraw 0` turns all of it off.
+
+## Being led somewhere
+
+A glowing red box the size of a man, `the rediculos assitor subagent`, leads to the John Smith statue on Jamestown Island from wherever you are. It keeps a few steps ahead of you on the way, or at that edge of the picture if you look elsewhere, with how far it still is written over it. Fly after it, or press **j** and it takes you: from the far side of the earth that is 50 seconds. Drag to look about on the way. Once you are there it stands beside the statue, and is a thing like any other. On a board in front of the statue is the message that asked for all this.
+
+`guide us_capitol` has it lead somewhere else, `guide off` sends it away, `follow` is what **j** does. Anything can lead: `set NAME leads=PLACE`, where PLACE is a name or LAT,LON. `front=8m` on a thing says how far in front of it you are taken. With `--bare` nothing leads until you say `guide` or `follow`.
 
 ## The picture
 
@@ -114,7 +122,7 @@ Everything is a command. Keys and the mouse only type them for you (`bind` lists
     add cardstock yaw=view color=red
     put note yard_picnic_table
 
-Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on up yaw pitch roll size scale color label text show clear trees level hide`. Trees keep out of the circle round a thing; `clear=60m` keeps them and plain buildings that far off, and with `trees=close` they stand anywhere but on it. `help` lists the commands and `defs` the kinds of thing.
+Any `key=value` can be hung on anything; `info` shows them. A few keys mean something: `lat lon alt msl on up yaw pitch roll size scale color label text show clear trees level hide leads front`. Trees keep out of the circle round a thing; `clear=60m` keeps them and plain buildings that far off, and with `trees=close` they stand anywhere but on it. `help` lists the commands and `defs` the kinds of thing.
 
 A new kind of thing is a few shapes, and copies of it all change when it does:
 
@@ -124,7 +132,7 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
 
 One thing can be made of others: `use slab 0 2ft 0` inside another `def` stands a paving slab there.
 
-[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/mall.cfg](world/mall.cfg) has the National Mall in Washington: `goto us_capitol`, `goto lincoln_memorial`, `goto jefferson_memorial`, `goto ww2_memorial`, `goto vietnam_wall`, `goto washington_monument`. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
+[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/mall.cfg](world/mall.cfg) has the National Mall in Washington: `goto us_capitol`, `goto lincoln_memorial`, `goto jefferson_memorial`, `goto ww2_memorial`, `goto vietnam_wall`, `goto washington_monument`. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`. [world/john_smith.cfg](world/john_smith.cfg) has the statue on Jamestown Island: `goto john_smith_statue`, `goto ryans_message`.
 
 ## What you place stays
 
@@ -181,6 +189,7 @@ A run cannot break a world: whatever in it no longer fits, because the thing it 
 * The monument, markers, sheds and visitor center on the Wright brothers' field are where a laser scan of 2019 to 2020 has them. The four markers come out at 120.3, 174.9, 200.4 and 851.9 ft from the boulder, and the flights were 120, 175, 200 and 852 ft. 1,922 buildings in the town round it have measured heights. The monument's carving, the boulder's faces, doors, windows and colours are by eye. The Flyer itself is in Washington.
 * The Capitol, the Lincoln, Jefferson, World War II and Vietnam memorials and the Washington Monument's flags are where a laser scan of 2014 has them, to about 10 to 20 cm: outlines, terraces, stairs, columns and domes. The words on the walls, the 36 states and their years, the 56 pillars' names and the 4,048 gold stars are the real ones. Colours, windows and doors, carving and faces are by eye, and so is which side of the World War II Memorial its first pillar is on. The Capitol is empty inside, and the names on the Vietnam wall are left out.
 * 10,043 buildings round the Mall have the height that scan measured. The museums are still the map's plain outlines, two of them with their domes, and the Korean War, Martin Luther King and Grant memorials are not here yet.
+* John Smith is where a laser scan of 2010 has him, to about half a metre, and 20 ft high with his pedestal, as published. The words on it are the real ones. That he faces square out over the river, how much of the 20 ft is granite, and all his shapes and colours are by eye.
 * Roads in tunnels are not drawn.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 * The Ford class carrier's deck, elevators, catapults, wires and island are where an overhead photo of CVN 78 has them, to about half a metre. How high things on her sides and island stand is by eye.
@@ -198,7 +207,7 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
     src/trees.c   where trees stand      src/con.c     console and labels
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
-    src/sound.c   what you hear: pipewire
+    src/sound.c   what you hear: pipewire  src/guide.c   what leads you somewhere
 
 ## Not yet
 

@@ -128,7 +128,7 @@ static void draw_links(Fb *f, int k)
     m = geo_dist(la, lo, la2, lo2, NULL);
     for (j = 0; j <= n; j++) {
       double u = (double)j / n; int ok; p = m > 3000 ? on_ground(la + (la2 - la) * u, lo + (lo2 - lo) * u, m * .0004) : vadd(vmul(a, 1 - u), vmul(b, u));
-      ok = spot(f, p, &x, &y); if (ok && m > 3000 && behind_earth(p)) ok = 0;
+      ok = spot(f, p, &x, &y); if (ok && m > 3000 && (behind_earth(p) || view.eyealt - view.ground < vlen(p) * .003)) ok = 0;      /* seen so flat along the ground, trees and hills are in the way */
       if (ok && was) line2(f, px, py, x, y, c, 220, k > 1 ? 2 : 1);
       if (ok && j == n / 2) { mid = 1; bx = x; by = y; } if (ok && (j == 0 || j == n)) rect(f, x - 2 * k, y - 2 * k, 4 * k, 4 * k, c, 256);
       was = ok; px = x; py = y;
@@ -146,6 +146,7 @@ static void draw_labels(Fb *f, int k)
   qsort(o, n, sizeof *o, by_show);
   for (j = -1; j < n; j++) {
     const Ent *e; double x, y, d, far; V3 p; int pl, w, h; i = j < 0 ? sel : o[j]; if (i < 0 || (j >= 0 && i == sel) || !ents[i].label || ents[i].link) continue;
+    if (i == guide_leading()) continue;
     e = &ents[i]; pl = !defs[e->def].npart; p = vadd(e->rel, e->mid); if (!pl) p = vmad(p, e->bz, (defs[e->def].hi[2] - defs[e->def].lo[2]) * e->sc[2] * .5);
     d = vlen(p); far = e->show > 0 ? e->show : e->r * 120; if (d > far || (pl && d < far * .004)) continue;
     if (pl) p = vmad(p, view.enu.u, d * .003);
@@ -160,6 +161,15 @@ static void draw_labels(Fb *f, int k)
     }
   }
   free(o);
+}
+
+/* over what leads you: who it is, where to and how far. It is written even with the names of things turned off */
+static void draw_guide(Fb *f, int k, int s)
+{
+  int i = guide_leading(), w, w1, w2; char t[160]; const Ent *e; V3 p; double x, y; if (i < 0 || !guide_say(t, sizeof t)) return;
+  e = &ents[i]; p = vmad(vadd(e->rel, e->mid), e->bz, (defs[e->def].hi[2] - defs[e->def].lo[2]) * e->sc[2] * .5); if (!spot(f, p, &x, &y)) return;
+  w1 = txw(e->name, s); w2 = txw(t, s); w = w1 > w2 ? w1 : w2; x = clampd(x, w / 2 + 8, fmax(f->w - w / 2 - 8, w / 2 + 8)); y = fmax(y - 32 * s, 8 + 48 * s); (void)k; room(x - w / 2 - 4, y - 3, w + 8, 27 * s + 4);
+  rect(f, x - w / 2 - 4 * s, y - 3 * s, w + 8 * s, 30 * s, 0x2a0c0a, 190); rect(f, x - w / 2 - 4 * s, y + 27 * s, w + 8 * s, s, 0xff3a28, 256); txt(f, x - w1 / 2, y, e->name, s, 0xff8a78, 0); txt(f, x - w2 / 2, y + 13 * s, t, s, 0xfff0e8, 0);
 }
 
 /* road names. Each stays where it was put for as long as that place is in the picture; now and then roads without one get one */
@@ -215,6 +225,7 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
   Fb f = { px, w, h }; int k = VAR(V_CONSCALE) > 0 ? VAR(V_CONSCALE) : h >= 1300 ? 3 : h >= 640 ? 2 : 1, L = 13, i; char a[256], b[96], c[96]; double la = mpf_get_d(cam.at.lat), lo = mpf_get_d(cam.at.lon); (void)samples;
   int s1 = k > 1 ? k - 1 : 1; double sc, want, len, best = 0; int down, base = 0; L *= s1; nused = 0;      /* down: in a narrow window what is on the right goes under what is on the left */
   down = w < 54 * 8 * s1 ? 3 * L : 0; room(0, 0, w, 3 * L + 12 + down); room(0, h - 4 * L, w * .5, 4 * L);
+  draw_guide(&f, k, s1);
   draw_links(&f, s1); if (VAR(V_LABELS) >= 1) draw_labels(&f, k); if (VAR(V_LABELS) >= 2) draw_roads(&f, k);
   if (sel >= 0) draw_sel(&f);
 

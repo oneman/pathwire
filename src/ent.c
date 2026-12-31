@@ -14,8 +14,8 @@
 #include "pw.h"
 
 Def *defs; int ndefs; Ent *ents; int nents, sel = -1, ents_version;
-const char *const MAT_NAME[NMAT] = { "plain", "steel", "brick", "concrete", "asphalt", "wood", "glass", "windows", "marble", "rubber", "paper", "lattice" };
-static const uint32_t MAT_COLOR[NMAT] = { 0xc8c8c4, 0xb9bec4, 0x9c4f3c, 0xa8a59c, 0x4a4b4e, 0xb98a55, 0x7fa3b5, 0xb8aa98, 0xe9e6de, 0x26262a, 0xf4f2ea, 0x8a8f96 };
+const char *const MAT_NAME[NMAT] = { "plain", "steel", "brick", "concrete", "asphalt", "wood", "glass", "windows", "marble", "rubber", "paper", "lattice", "glow" };
+static const uint32_t MAT_COLOR[NMAT] = { 0xc8c8c4, 0xb9bec4, 0x9c4f3c, 0xa8a59c, 0x4a4b4e, 0xb98a55, 0x7fa3b5, 0xb8aa98, 0xe9e6de, 0x26262a, 0xf4f2ea, 0x8a8f96, 0xff2a1a };
 static const struct { const char *n; uint32_t c; } COLOR[] = {
   { "white", 0xf2f2ee }, { "black", 0x1c1c1e }, { "grey", 0x8c8f92 }, { "gray", 0x8c8f92 }, { "silver", 0xc3c7cb }, { "red", 0xb8252c }, { "green", 0x1f7a4a },
   { "blue", 0x1f4fa3 }, { "yellow", 0xf2c230 }, { "orange", 0xe5701f }, { "brown", 0x6e4a2f }, { "tan", 0xcdb48a }, { "navy", 0x1b2a49 }, { "gold", 0xd4a537 },
