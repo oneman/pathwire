@@ -96,11 +96,12 @@ if grep -q '^goto 5 6 7000m 80 10' "$t/r1e.cfg"; then echo "ok     where a run e
 if [ -d "$t/w1.runs" ] || [ "$(ls "$t"/r1.runs/*.run | wc -l) $(ls "$t"/r1.runs | wc -l)" != "2 2" ]; then echo "WRONG  runs nobody asked for, or not finished"; bad=1; else echo "ok     and nothing is recorded that was not to be"; fi
 
 # and how they get to GitHub: a clone with work of its own in it, and a remote that has moved on
-( g="git -c user.name=me -c user.email=me@x -c init.defaultBranch=main"; mkdir "$t/up" "$t/up/world" "$t/up/tools" && cp tools/share.sh "$t/up/tools" && cd "$t/up" && $g init -q && echo clear >world/a.cfg && echo 'world/*.runs/' >.gitignore && $g add -A && $g commit -qm one
-  $g clone -q --bare . ../hub.git; $g clone -q ../hub.git ../here; $g clone -q ../hub.git ../else; cd ../here; $g config user.name me; $g config user.email me@x; mkdir world/a.runs world/own.runs
+( g="git -c user.name=me -c user.email=me@x -c init.defaultBranch=main"; mkdir "$t/up" "$t/up/world" "$t/up/tools" && cp tools/share.sh "$t/up/tools" && cd "$t/up" && $g init -q && echo clear >world/a.cfg && echo 'world/*.runs/' >.gitignore && $g add -A && $g commit -qm one || exit
+  $g clone -q --bare . ../hub.git && $g clone -q ../hub.git ../here && $g clone -q ../hub.git ../other && cd ../here || exit          # never go on in the wrong place
+  $g config user.name me; $g config user.email me@x; mkdir world/a.runs world/own.runs
   printf '0 eye 1 2 3 fly 4 5\n61 add letter p lat=1 lon=1\n' | tee world/a.runs/1.run >world/own.runs/1.run; echo mine >>world/a.cfg; $g commit -qam private; echo half >>.gitignore
   sh tools/share.sh; [ "$(git -C ../hub.git log --format=%s main)" = one ] || echo BAD sent without being the origin; $g config pathwire.origin true
-  (cd ../else && echo more >new && $g add new && $g commit -qm two && $g push -q origin HEAD:main); sh tools/share.sh; sh tools/share.sh
+  (cd ../other && echo more >new && $g add new && $g commit -qm two && $g push -q origin HEAD:main); sh tools/share.sh; sh tools/share.sh
   [ "$(git -C ../hub.git log --format=%s main | tr '\n' ,)" = "Played 1 min in a, 1 change,two,one," ] || echo BAD log; [ "$(git -C ../hub.git ls-tree -r --name-only main | tr '\n' ,)" = ".gitignore,new,tools/share.sh,world/a.cfg,world/a.runs/1.run," ] || echo BAD tree
   [ "$(git status --short) $(git log --format=%s -1)" = " M .gitignore private" ] || echo BAD here; git stash -q; $g pull -q --no-rebase --no-edit && [ -f new ] || echo BAD pull
 ) >"$t/share" 2>&1
