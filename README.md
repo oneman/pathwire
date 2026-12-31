@@ -99,7 +99,7 @@ Every pixel is a ray sent out to see what it meets, a second one to the sun, and
 
 * The air is the real one: how much of it there is at each height, and what it does to each colour. The blue, the haze and the sunset come out of that.
 * From Cape Henry down past Oregon Inlet the sea breaks on the beach. Swell slows as the bed comes up, stands higher, and falls over where it is too high for the depth; what is left of it runs up the sand and drains back. `set swell 2` is a rough day, `set sea 0` holds it still. While waves are in sight the graphics card keeps working, even if you do not move.
-* Trees near you stand one by one, each with its own leaves. Further off a wood is a surface with the height of its trees.
+* Trees near you stand one by one. Within 110 m each has all its leaves, some 20,000, or its needles, and the sun comes through between them; from there on it has a few hundred clumps. Further off still a wood is a surface with the height of its trees.
 * Go indoors by day and it is dark at first. Then your eyes get used to it.
 * One ray a pixel is grainy, so each frame builds on the ones before it. Stop, and it goes on adding rays until the picture is still.
 
