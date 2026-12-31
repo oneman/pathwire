@@ -25,6 +25,8 @@ want "and so is the Susan Constant"        'info susan_constant' '116 ft long'
 want "the fort's church, with its doorstep" 'info james_fort_church' '67 ft 3.2 in long, 26 ft 10.6 in wide'
 want "a Powhatan house, mats and all"      'info paspahegh_house_3' '22 ft 10.1 in long, 13 ft 9.2 in wide'
 want "a file of commands is done"          'clear; exec world/jamestown.cfg; goto jamestown; add discovery d; info d' '66 ft long over her spars'
+mkdir -p "$t/else/world"; echo 'echo not this one' >"$t/else/world/virginia.cfg"
+if (cd "$t/else" && env -u PATHWIRE "$OLDPWD/pathwire" --batch --exec "info us_capitol") 2>&1 | grep -q "not this one\|there is no"; then echo "WRONG  started from elsewhere it reads what lies there"; bad=1; else echo "ok     its own world, wherever it is started from"; fi
 want "a place off the earth is refused"    'clear; add ruler x lat=99; info x' 'there is no x'
 want "peaks know their published height"   'info everest' '8849 m'
 want "yard to capitol"                     'dist shipyard us_capitol' '217 km'

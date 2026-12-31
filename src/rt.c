@@ -7,7 +7,7 @@
  * With no such card, or no Vulkan, rt_start says so and render.c draws everything instead.
  */
 #include "pw.h"
-int rt_on; char rt_name[256]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_lo, *over_hi;
+int rt_on; char rt_name[256], rt_note[200]; double rt_ms, rt_cpu_ms, rt_scale = 1; int *over_lo, *over_hi;
 #ifndef PW_VULKAN
 int rt_start(void *x, uint32_t win, int must) { (void)x; (void)win; if (must) con_print("this pathwire was built without Vulkan"); return 0; }
 int rt_frame(int w, int h, int less, double ms, int show) { (void)w; (void)h; (void)less; (void)ms; (void)show; return 0; }
@@ -85,7 +85,8 @@ static void submit(VkSemaphore wait, VkSemaphore done)
   VkPipelineStageFlags at = VK_PIPELINE_STAGE_TRANSFER_BIT; VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = !!wait, .pWaitSemaphores = &wait, .pWaitDstStageMask = &at, .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = !!done, .pSignalSemaphores = &done };
   OK(vkEndCommandBuffer(cb)); vkResetFences(dev, 1, &fr[fi].fence); recording = 0; fr[fi].busy = OK(vkQueueSubmit(queue, 1, &si, fr[fi].fence));
 }
-static void flush(void) { if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); begin(); } }
+static int waits, grew;                                                      /* in this frame: how often it had to wait for the card, and pieces of memory it asked for */
+static void flush(void) { if (recording) { waits++; submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); begin(); } }
 
 /* room on the card, handed out in pieces from big buffers */
 typedef struct { int chunk; VkDeviceSize off, size; } Mem;                   /* chunk is one more than its number, so 0 is none */
@@ -99,7 +100,7 @@ static int mem_new(Mem *m, VkDeviceSize n)
     Span *h = &chunk[c].hole[i]; m->chunk = c + 1; m->off = h->off; m->size = n; h->off += n; h->size -= n; if (!h->size) { chunk[c].n--; memmove(h, h + 1, (chunk[c].n - i) * sizeof *h); } card_used += n; return 1;
   }
   if (nchunk == COUNT(chunk) || !buf_new(&chunk[nchunk].b, n > CHUNK ? n : CHUNK, ON_CARD)) return 0;
-  c = nchunk++; chunk[c].cap = 64; chunk[c].hole = malloc(64 * sizeof(Span)); chunk[c].n = 1; chunk[c].hole[0].off = 0; chunk[c].hole[0].size = chunk[c].b.size; return mem_new(m, n);
+  grew++; c = nchunk++; chunk[c].cap = 64; chunk[c].hole = malloc(64 * sizeof(Span)); chunk[c].n = 1; chunk[c].hole[0].off = 0; chunk[c].hole[0].size = chunk[c].b.size; return mem_new(m, n);
 }
 static void mem_give(Mem *m)
 {
@@ -777,13 +778,13 @@ static const float *streets(void)
 /* w x h of window from rw x rh worked out. n: how many frames the eye has been still */
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
-  GFrame g; VkBufferCopy hc = { 0, 0, 64 }; double t = now(), s; V3 e, q; (void)hc;
+  GFrame g; double t = now(), s, at[5]; V3 e, q; waits = grew = 0;
   if (surf && (stale || !chain || sw != w || sh != h)) chain_new(w, h);
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
-  fi ^= 1; begin(); set_now = fi; tick++; sweep();
+  fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
   if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; }
-  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); find_woods(); } find_objects(); find_buildings(); find_bridges(); find_all();
+  view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); at[2] = now(); find_woods(); } else at[2] = now(); at[3] = now(); find_objects(); find_buildings(); find_bridges(); find_all(); at[4] = now();
   memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
   { int i = n ? n : frames % 32; g.jit[0] = i ? halton(i, 2) - .5 : 0; g.jit[1] = i ? halton(i, 3) - .5 : 0; }
@@ -799,7 +800,8 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (air_was != g.air) { air_was = g.air; step(P_LUTS, 256, 64, 0, 0); step(P_LUTS, 48, 32, 1, 0); step(P_LUTS, 128, 1, 3, 0); }
   if (!n) step(P_LUTS, 192, 128, 2, 0);
   step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
-  vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
+  vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; s = now(); if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
+  snprintf(rt_note, sizeof rt_note, "card before %.1f, tidying %.1f, ground %.1f, woods %.1f, things %.1f, orders %.1f, handing over %.1f; %d waits, %d more memory", at[0] - t, at[1] - at[0], at[2] - at[1], at[3] - at[2], at[4] - at[3], s - at[4], now() - s, waits, grew);
 }
 
 static const double SCALE[] = { 1, .85, .72, .6, .5, .42 };

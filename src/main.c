@@ -124,11 +124,12 @@ static void rt_loop(int trace)
 {
   double last = now(), t, dt, sharper = -9; int less = 3, slow = 0, quick = 0, patience = 40, n = 0, pending = 1, most; xcb_generic_event_t *ev;
   while (!quit && !xcb_connection_has_error(xc) && !rt_lost()) {
-    int moved; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
+    double keys, wrote; int moved; raw(); while ((ev = xcb_poll_for_event(xc))) { event(ev); free(ev); }
     if (new_w != win_w || new_h != win_h) { win_w = new_w; win_h = new_h; dirty |= 1; }
-    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
+    t = now(); dt = fmin(t - last, .1); last = t; cmd_frame(dt); keys = now(); moved = dirty & 1 || pending; most = fmax(VAR(V_AA) * 8, 1);
     if (!moved && !(dirty & 2) && n >= most) { rest(30); continue; }
     if (moved || n < most || dirty & 2) { uint32_t *o = rt_over(win_w, win_h); if (o) { if (moved) view_set(win_w, win_h); if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); } }
+    wrote = now();
     if (moved) {
       dirty = 0; n = 0; if (less > VAR(V_FAST)) less = VAR(V_FAST); pending = rt_frame(win_w, win_h, less, 4, 1);
       slow = rt_ms > 14.5 ? slow + 1 : 0; quick = less && rt_ms * rt_less_cost(less, less - 1) < 14 ? quick + 1 : 0;
@@ -136,7 +137,7 @@ static void rt_loop(int trace)
       if (quick > patience) { less--; quick = slow = 0; sharper = t; }
     } else if (n < most) { dirty &= ~2; n = rt_still(win_w, win_h, 1); }
     else { dirty &= ~2; rt_again(win_w, win_h); }
-    if (trace) fprintf(stderr, "%.1f ms, %.1f on the card, %.1f here, %.0f%% of the width, %d new, %d patches, %d\n", (now() - t) * 1e3, rt_ms, rt_cpu_ms, rt_scale * 100, pending, render_patches, n);
+    if (trace) fprintf(stderr, "%.1f ms, %.1f on the card, %.1f here, %.0f%% of the width, %d new, %d patches, %d; moving %.1f, writing %.1f, %s\n", (now() - t) * 1e3, rt_ms, rt_cpu_ms, rt_scale * 100, pending, render_patches, n, (keys - t) * 1e3, (wrote - keys) * 1e3, rt_note);
   }
 }
 

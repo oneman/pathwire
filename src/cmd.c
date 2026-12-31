@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include "hid.h"
 #include "pw.h"
 
@@ -148,11 +149,16 @@ static void run_text(const char *t)
   if (!depth) ents_work_out();
 }
 
+/* where a file is: world/ is pathwire's own, where save puts things too, wherever it was started from; anything else is looked for here first */
+const char *cmd_find(const char *path, char *p, size_t n)
+{
+  int own = !strncmp(path, "world/", 6), i; for (i = 0; i < 2; i++) { if (i == own) snprintf(p, n, "%s", path); else snprintf(p, n, "%s/%s", root, path); if (!access(p, R_OK)) return p; }
+  return NULL;
+}
 int cmd_file(const char *path)
 {
   FILE *f; char p[1200], *b; long n;
-  snprintf(p, sizeof p, "%s", path); if (!(f = fopen(p, "rb"))) { snprintf(p, sizeof p, "%s/%s", root, path); f = fopen(p, "rb"); }
-  if (!f) return 0;
+  if (!cmd_find(path, p, sizeof p) || !(f = fopen(p, "rb"))) return 0;
   fseek(f, 0, SEEK_END); n = ftell(f); rewind(f); b = malloc(n + 1); n = fread(b, 1, n, f); b[n] = 0; fclose(f);
   if (depth < 8) run_text(b);
   free(b);
