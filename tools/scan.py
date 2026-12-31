@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""scan.py - places measured from laser scans: the Newport News shipyard, and Duck with the Army's pier.
+"""scan.py - places measured from laser scans: the Newport News shipyard, Duck with the Army's pier, and Kill Devil Hills.
 
     v/bin/pip install laspy lazrs           besides what bake.py needs
     v/bin/python tools/scan.py ground         data/waterfront.*.pwl: the shipyard's ground, seawalls and dock floors, 2 m
-    v/bin/python tools/scan.py beach          data/duck_beach.*.pwl: dunes and beach round the pier at Duck, 2 m
-    v/bin/python tools/scan.py roofs shipyard | roofs duck
+    v/bin/python tools/scan.py beach duck     data/duck_beach.*.pwl: dunes and beach round the pier at Duck, 2 m
+    v/bin/python tools/scan.py beach kdh      data/first_flight.*.pwl: the hill and the field where the Wrights flew, 2 m
+    v/bin/python tools/scan.py roofs shipyard | roofs duck | roofs kdh
                                               how high the buildings in data/blocks.pwb are, once each after bake.py buildings
 
-The shipyard was flown in March 2013 (USGS, VA_Norfolk_2013, about 4 points a square metre) and Duck from November 2019 to
+The shipyard was flown in March 2013 (USGS, VA_Norfolk_2013, about 4 points a square metre), Duck and Kill Devil Hills from November 2019 to
 June 2020 (NOAA, NC_HurFlo, after Hurricane Florence; about 25, of which every eighth is used). Amazon keeps each as one tree of
 tiles (Entwine). Heights are over NAVD 88, which is sea level here to a hand's breadth.
 """
@@ -68,9 +69,17 @@ def fetch(name, scan, box, deep=99):
 def points():                                                        # the shipyard's: across, along, height, kind
     a = fetch('shipyard', 'USGS_LPC_VA_Norfolk_2013_LAS_2015', BOX); return np.c_[yard(a[:, 0], a[:, 1]) + (a[:, 2], a[:, 3])].astype(np.float32)
 
-DUCK = 36.1680, 36.2000, -75.7700, -75.7390                          # houses measured
-BEACH = 36.1790, 36.1866, -75.7575, -75.7440                         # 2 m
-def duck_points(): return fetch('duck', 'NC_HurFlo_NOAA_12_2020', DUCK, 14)
+NOAA = 'NC_HurFlo_NOAA_12_2020'
+# the 10 m layer, the 2 m one inside it, where houses are measured, where the ground is, down to how many halvings the scan is read
+SPOTS = {'duck': ('duck', 'duck_beach', (36.1680, 36.2000, -75.7700, -75.7390), (36.1790, 36.1866, -75.7575, -75.7440), 14),
+  'kdh': ('kill_devil', 'first_flight', (36.0050, 36.0320, -75.6800, -75.6470), (36.0105, 36.0265, -75.6755, -75.6625), 13)}
+# the terrace of the Wright monument, a star: metres right and ahead of its middle, for someone who looks along the way its north point does
+STAR_AT = 36.01427, -75.6679, 352.3
+STAR = [(1.12, 19.56), (3.9, 13.17), (9.3, 9.53), (17.21, 9.04), (15.92, 7.02), (12.13, 3.21), (10.55, -3.54), (12.85, -9.97), (11.71, -10.6), (7.98, -8.97)]; STAR += [(.84 - x, y) for x, y in STAR[::-1]]
+def star(la, lo):
+    b = math.radians(STAR_AT[2]); e, n = (lo - STAR_AT[1]) * 90147.4, (la - STAR_AT[0]) * 110959.3; return e * math.cos(b) - n * math.sin(b), e * math.sin(b) + n * math.cos(b)
+GONE = [(36.01872, -75.66699)]                                       # on the map but taken down: the pavilion of 2003 at Kill Devil Hills, in 2014
+def spot_points(w): return fetch(w, NOAA, SPOTS[w][2], SPOTS[w][4])
 
 def inside(poly, x, y, more=0):                                      # more: out past the edge, or in from it
     import shapely
@@ -101,37 +110,57 @@ def ground():
     k = c[((lat1 - LA) * q).astype(int), ((LO - lon0) * q).astype(int)]; k[(k == 6) | ((k == 8) & inside(SHORE, X, Y))] = 5       # paved: the 10 m map has sand here and there
     write_layer('waterfront', 'c', BOX[1], BOX[2], 12500, k)
 
-def scrub(per=12500):
-    """The map calls the thickets behind the dune trees. Where what grows there is under 5 m tall it is bushes: puts that into duck.c.pwl."""
+def scrub(where, per=12500):
+    """The map calls the thickets behind the dune trees. Where what grows there is under 5 m tall it is bushes: puts that into the 10 m layer."""
     from scipy import ndimage
-    a = duck_points(); h, w = round((DUCK[1] - DUCK[0]) * per), round((DUCK[3] - DUCK[2]) * per); j, i = ((DUCK[1] - a[:, 0]) * per).astype(int).clip(0, h - 1), ((a[:, 1] - DUCK[2]) * per).astype(int).clip(0, w - 1)
+    name, _, B, _, _ = SPOTS[where]; a = spot_points(where); h, w = round((B[1] - B[0]) * per), round((B[3] - B[2]) * per); j, i = ((B[1] - a[:, 0]) * per).astype(int).clip(0, h - 1), ((a[:, 1] - B[2]) * per).astype(int).clip(0, w - 1)
     g = a[:, 3] == 2; n = np.zeros((h, w)); t = n.copy(); np.add.at(n, (j[g], i[g]), 1); np.add.at(t, (j[g], i[g]), a[g, 2])
     v = (t / np.maximum(n, 1))[tuple(ndimage.distance_transform_edt(n == 0, return_distances=False, return_indices=True))]
     u = a[:, 3] == 1; top = np.zeros((h, w)); up = a[u, 2] - v[j[u], i[u]]; np.maximum.at(top, (j[u], i[u]), np.where(up < 30, up, 0)); top = ndimage.median_filter(top, 7)
-    c, lat1, lon0, q, _ = read_layer('duck', 'c'); la, lo = lat1 - (np.arange(c.shape[0]) + .5) / q, lon0 + (np.arange(c.shape[1]) + .5) / q
-    y, x = np.floor((DUCK[1] - la) * per).astype(int), np.floor((lo - DUCK[2]) * per).astype(int); there = ((y >= 0) & (y < h))[:, None] & ((x >= 0) & (x < w))
-    low = (c == 1) & there & (top[np.ix_(y.clip(0, h - 1), x.clip(0, w - 1))] < 5); c[low] = 2; write_layer('duck', 'c', lat1, lon0, q, c); print('%d of %d squares of trees are bushes' % (low.sum(), ((c == 1) & there).sum() + low.sum()))
+    c, lat1, lon0, q, _ = read_layer(name, 'c'); la, lo = lat1 - (np.arange(c.shape[0]) + .5) / q, lon0 + (np.arange(c.shape[1]) + .5) / q
+    y, x = np.floor((B[1] - la) * per).astype(int), np.floor((lo - B[2]) * per).astype(int); there = ((y >= 0) & (y < h))[:, None] & ((x >= 0) & (x < w))
+    low = (c == 1) & there & (top[np.ix_(y.clip(0, h - 1), x.clip(0, w - 1))] < 5); c[low] = 2; write_layer(name, 'c', lat1, lon0, q, c); print('%d of %d squares of trees are bushes' % (low.sum(), ((c == 1) & there).sum() + low.sum()))
 
-def beach():
+def beach(where):
     """Sand has no edge to it, so the sea starts where the ground goes under 0."""
     from scipy import ndimage
-    per = 50000; la, lo = grid(*BEACH, per); a = duck_points(); a = a[a[:, 3] == 2]
-    j, i = np.floor((BEACH[1] - a[:, 0]) * per).astype(int), np.floor((a[:, 1] - BEACH[2]) * per).astype(int); m = (j >= 0) & (i >= 0) & (j < len(la)) & (i < len(lo))
+    name, fine, _, B, _ = SPOTS[where]; per = 50000; la, lo = grid(*B, per); a = spot_points(where); a = a[a[:, 3] == 2]
+    if where == 'kdh': a = a[~inside(STAR, *star(a[:, 0], a[:, 1]), 1.2)]                  # the terrace is a thing
+    j, i = np.floor((B[1] - a[:, 0]) * per).astype(int), np.floor((a[:, 1] - B[2]) * per).astype(int); m = (j >= 0) & (i >= 0) & (j < len(la)) & (i < len(lo))
     n = np.zeros((len(la), len(lo))); t = n.copy(); np.add.at(n, (j[m], i[m]), 1); np.add.at(t, (j[m], i[m]), a[m, 2]); v = t / np.maximum(n, 1)
     near, k = ndimage.distance_transform_edt(n == 0, return_indices=True); v = v[tuple(k)]     # under roofs and bushes: the nearest ground
     v[near > 25] = -1                                                # and where there is none for 50 m, the sea
     v = ndimage.gaussian_filter(ndimage.median_filter(v, 3), .8); f = ndimage.zoom(v, 4, order=1, grid_mode=True, mode='nearest')
     w = (f < 0).reshape(len(la), 4, len(lo), 4).mean((1, 3)); v = np.where(w > .5, 0, np.maximum(v, .05))
-    scrub(); c, lat1, lon0, q, _ = read_layer('duck', 'c'); k = c[np.ix_(((lat1 - la) * q).astype(int), ((lo - lon0) * q).astype(int))]; k[(k == 8) & (w < 1)] = 6
-    write_layer('duck_beach', 'h', BEACH[1], BEACH[2], per, v, .1); write_layer('duck_beach', 'w', BEACH[1], BEACH[2], per, np.round(w * 255)); write_layer('duck_beach', 'c', BEACH[1], BEACH[2], per, k)
+    scrub(where); c, lat1, lon0, q, _ = read_layer(name, 'c'); k = c[np.ix_(((lat1 - la) * q).astype(int), ((lo - lon0) * q).astype(int))]; k[(k == 8) & (w < 1)] = 6
+    write_layer(fine, 'h', B[1], B[2], per, v, .1); write_layer(fine, 'w', B[1], B[2], per, np.round(w * 255))
+    if where == 'kdh':                                               # woods stand where the scan has them, and the rest is mown
+        t = spot_points(where); t = t[t[:, 3] == 1]; j, i = np.floor((B[1] - t[:, 0]) * per).astype(int), np.floor((t[:, 1] - B[2]) * per).astype(int); m = (j >= 0) & (i >= 0) & (j < len(la)) & (i < len(lo))
+        up = t[m, 2] - v[j[m], i[m]]; top = np.zeros(v.shape); np.maximum.at(top, (j[m], i[m]), np.where(up < 25, up, 0)); top = ndimage.median_filter(top, 5)
+        k[np.isin(k, (1, 2, 4))] = 3; k[(top > 1 + 2 * np.hypot(*np.gradient(v))) & (k == 3)] = 2; k[(top > 5) & (k == 2)] = 1; per, k = paved(B, per, k)
+    write_layer(fine, 'c', B[1], B[2], per, k)
+
+def paved(B, per, k, fine=100000):
+    """Runway, car parks, drives and footpaths from the map go into the ground's own colours, 1 m a square: they are too small for lines.pwv."""
+    import shapely, pyarrow.compute as pc
+    from bake import cached, overture
+    from scipy import ndimage
+    P = SPOTS['kdh'][2]; way = cached(('paths', P), lambda: overture('transportation', 'segment', P, ['id', 'class', 'subclass', 'names', 'geometry'], pc.field('subtype') == 'road')); use = cached(('infra', P), lambda: overture('base', 'infrastructure', P, ['id', 'subtype', 'class', 'names', 'geometry']))
+    wide = {'service': 5.5, 'footway': 2.4, 'cycleway': 2.4, 'unknown': 2.4, 'runway': 18.3, 'taxiway': 15.2}; near = shapely.box(-1000, -1000, 3000, 3000); g = []
+    for r in way + use:
+        q = shapely.transform(shapely.from_wkb(r['geometry']), lambda p: (p - (B[2], B[0])) * (90147.4, 110959.3))
+        if q.geom_type.endswith('Polygon') and r['class'] in ('runway', 'taxiway', 'apron', 'parking'): g.append(q)
+        elif q.geom_type.endswith('LineString') and r['class'] in wide and (r in use or not q.disjoint(near)): g.append(q.buffer(wide[r['class']] / 2, cap_style='flat'))
+    g = shapely.union_all(g); shapely.prepare(g); la, lo = grid(*B, fine); X, Y = np.meshgrid((lo - B[2]) * 90147.4, (la - B[0]) * 110959.3); m = shapely.contains_xy(g, X, Y)
+    k = np.repeat(np.repeat(k, fine // per, 0), fine // per, 1); k[m] = 5; k[~m & (k == 5)] = 3; print('paved: %.1f %% of it' % (100 * m.mean())); return fine, k
 
 def roofs(where):
     """Plain buildings are the map's outlines pulled up to a height, mostly a guess. Where the scan saw a roof inside the outline, its height; what overlaps a dock or
     stands in the water gets 0, which is not drawn. pathwire adds the height to the middle between a building's lowest and highest corner. Once only, on what bake.py buildings made."""
     import shapely
-    yd = where == 'shipyard'; box, a = (BOX, points()) if yd else (DUCK, duck_points()); frame = yard if yd else lambda la, lo: ((lo - DUCK[2]) * ME, (la - DUCK[0]) * MN)
+    yd = where == 'shipyard'; box, a = (BOX, points()) if yd else (SPOTS[where][2], spot_points(where)); frame = yard if yd else lambda la, lo: ((lo - box[2]) * ME, (la - box[0]) * MN)
     if not yd: a = np.c_[frame(a[:, 0], a[:, 1]) + (a[:, 2], a[:, 3])]
-    a = a[a[:, 3] != 9]; a = a[np.argsort(a[:, 0])]; x, y, z = a[:, 0].astype(float), a[:, 1].astype(float), a[:, 2]; L = [read_layer(n, 'h') for n in (('waterfront',) if yd else ('duck_beach', 'duck'))]
+    a = a[a[:, 3] != 9]; a = a[np.argsort(a[:, 0])]; x, y, z = a[:, 0].astype(float), a[:, 1].astype(float), a[:, 2]; L = [read_layer(n, 'h') for n in (('waterfront',) if yd else SPOTS[where][1::-1])]
     def ground(la, lo):                                              # as pathwire has it: from the finest layer there
         g, lat1, lon0, per, _ = next(q for q in L if (lat := (q[1] - la) * q[3]).min() > 1 and lat.max() < q[0].shape[0] - 2 and (u := (lo - q[2]) * q[3]).min() > 1 and u.max() < q[0].shape[1] - 2); v, u = (lat1 - la) * per - .5, (lo - lon0) * per - .5; j, i = np.floor(v).astype(int), np.floor(u).astype(int); v, u = v - j, u - i
         return (g[j, i] * (1 - u) + g[j, i + 1] * u) * (1 - v) + (g[j + 1, i] * (1 - u) + g[j + 1, i + 1] * u) * v
@@ -141,6 +170,7 @@ def roofs(where):
         c, hole, nm, h = struct.unpack('<HBBf', r[o:o + 8]); at = o + 4; o += 8 + nm; p = np.cumsum(np.frombuffer(bytes(r[o:o + c * 8]), '<i4').reshape(-1, 2), 0) / 1e7; o += c * 8
         lon, lat = p[:, 0], p[:, 1]
         if hole or lat.min() < box[0] + 1e-4 or lat.max() > box[1] - 1e-4 or lon.min() < box[2] + 1e-4 or lon.max() > box[3] - 1e-4: continue
+        if any(lat.min() < a < lat.max() and lon.min() < o < lon.max() for a, o in GONE): put(at, 0); n[0] += 1; continue
         X, Y = frame(lat, lon); mx, my = X.mean(), Y.mean(); pier = yd and any(x0 < mx < x1 and y0 < my < y1 for x0, x1, y0, y1 in PIERS); out = shapely.Polygon(np.c_[X, Y]).buffer(0)
         if any(q.intersection(out).area > 1 for q in docks) or yd and not (pier or inside(SHORE, mx, my)): put(at, 0); n[0] += 1; continue
         e = ground(lat, lon); lo, hi = e.min(), max(e.max(), 2.45 if pier else 0); i0, i1 = np.searchsorted(x, (X.min(), X.max())); m = np.arange(i0, i1)[(y[i0:i1] > Y.min()) & (y[i0:i1] < Y.max())]
@@ -148,7 +178,7 @@ def roofs(where):
         if len(m) < 8 or up.mean() < .6: n[1] += 1; hi - mid > .5 and put(at, h + hi - mid); continue                    # not there when it was scanned: the map's height stands
         put(at, np.median(z[m][up]) - mid); n[2] += 1
     raw = bytes(r); d = zlib.compress(raw, 9); open(os.path.join(OUT, 'blocks.pwb'), 'wb').write(b'PWB1' + struct.pack('<QQ', len(raw), len(d)) + d)
-    print('%d in docks or water taken away, %d not there when scanned, %d measured' % tuple(n))
+    print('%d in docks or water, or gone, taken away, %d not there when scanned, %d measured' % tuple(n))
 
 if __name__ == '__main__':
     {'ground': ground, 'beach': beach, 'roofs': roofs}[sys.argv[1]](*sys.argv[2:])
