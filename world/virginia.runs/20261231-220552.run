@@ -1,0 +1,6 @@
+// where the origin player went in world/virginia.cfg and what they did there: seconds, and a command. See src/runs.c
+0.045 eye 36.18305022 -75.75051262 85.191 fly 244.17 62.50
+0.045 sun 2026-12-31 15:30:00Z
+0.045 sun rate 0
+15.017 eye 36.18305022 -75.75051262 85.191 fly 244.17 62.50
+15.017 savepoint saven1
