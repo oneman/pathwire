@@ -808,7 +808,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &fr[fi].set, 0, NULL);
   if (air_was != g.air) { air_was = g.air; step(P_LUTS, 256, 64, 0, 0); step(P_LUTS, 48, 32, 1, 0); step(P_LUTS, 128, 1, 3, 0); }
   if (!n) step(P_LUTS, 192, 128, 2, 0);
-  step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
+  step(P_TRACE, rw, rh, 0, 0); step(P_TIME, rw, rh, 0, 0); if (g.sea > 0 && g.n >= 96) step(P_MIX, rw, rh, 0, 0); else { step(P_SMOOTH, rw, rh, 1, 0); step(P_SMOOTH, rw, rh, 2, 1); step(P_SMOOTH, rw, rh, 4, 2); step(P_SMOOTH, rw, rh, 8, 1); step(P_MIX, rw, rh, 0, 2); }      /* DONE in world.comp */ step(P_HOLD, w, h, 0, 0); step(P_SHOW, w, h, 0, 0);
   vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi + 1); fr[fi].timed = 1; rt_cpu_ms = now() - t; s = now(); if (show_) present(); else submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
   snprintf(rt_note, sizeof rt_note, "card before %.1f, tidying %.1f, ground %.1f, woods %.1f, things %.1f, orders %.1f, handing over %.1f; %d waits, %d more memory", at[0] - t, at[1] - at[0], at[2] - at[1], at[3] - at[2], at[4] - at[3], s - at[4], now() - s, waits, grew);
 }

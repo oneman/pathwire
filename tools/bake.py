@@ -466,6 +466,10 @@ def surf():
         w = wet(la, lo); s = w & ndimage.binary_dilation(far[3], iterations=2)[np.ix_(y, x)]; m, _ = ndimage.label(s); s = m == m[len(la) // 2, -1]
         d = np.where(s, ndimage.distance_transform_edt(w, step).clip(0, 1500), -ndimage.distance_transform_edt(~s, step).clip(0, 40)); d[w & ~s] = -40
         h, v = len(la) // k, len(lo) // k; write_layer(name, 's', a1, o0, p, d[:h * k, :v * k].reshape(h, k, v, k).mean((1, 3)), .1)
+    for name, field in (('duck', 'duck'), ('outer_banks', 'coast')):  # a map this coarse has the dune start in the water: no steeper than a beach is, 1 in 9
+        g, lat1, lon0, per, scale = read_layer(name, 'h'); f, a1, o0, q, _ = read_layer(field, 's'); la, lo = lat1 - (np.arange(g.shape[0]) + .5) / per, lon0 + (np.arange(g.shape[1]) + .5) / per
+        d = ndimage.map_coordinates(f, np.meshgrid((a1 - la) * q - .5, (lo - o0) * q - .5, indexing='ij'), order=1, mode='nearest'); m = (d > -39) & (d < 0) & (g > -d / 9 + .05)
+        g[m] = -d[m] / 9 + .05; print('  %s: %d places by the sea brought down' % (name, m.sum())); write_layer(name, 'h', lat1, lon0, per, g, scale)
 
 def river_under(pts):
     """The satellite took bridges for land. Where there is water on both sides of one, there is water under it. pts: lon lat along every bridge."""
