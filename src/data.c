@@ -295,7 +295,7 @@ void blocks_settle(void)
   for (i = 0; i < nblocks; i++) {
     Block *b = &blocks[i]; double lo = 1e9, hi = -1e9, kx = m_per_lon(b->lat), ky = m_per_lat(b->lat);
     for (j = 0; j < b->ring[1]; j++) { double g = ground(b->lat + b->pt[2*j+1] / ky, b->lon + b->pt[2*j] / kx, 1); lo = fmin(lo, g); hi = fmax(hi, g); }
-    b->base = lo - .3; b->h += (hi - lo) * .5 + .3;          /* down to its lowest corner */
+    b->base = lo - .3; if (b->h > 0) b->h += (hi - lo) * .5 + .3;          /* down to its lowest corner. No height: not drawn */
     b->at = ecef(b->lat, b->lon, b->base); b->f = enu_at(b->lat, b->lon);
   }
   if (nblocks <= 0) return;
