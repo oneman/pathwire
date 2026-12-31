@@ -47,6 +47,10 @@ static int tree_at(int64_t i, int64_t j, double kx, Tree *t, const float *seg, i
   t->lon = (i + .5 + (h2(i, j, 2) - .5) * .8) * GAP / kx; t->lat = (j + .5 + (h2(i, j, 3) - .5) * .8) * GAP / 111000; c = cover_at(t->lat, t->lon, 1); if (c < 0 || c >= NCOVER || q > CHANCE[c]) return 0;
   if (fabs(t->lat) > 66 || near_block(t->lat, t->lon, 3.5) || (c != C_MANGROVE && water_at(t->lat, t->lon, 1) > .45)) return 0;
   if (c != C_TREE && c != C_MANGROVE && c != C_SHRUB && surveyed(t->lat, t->lon)) return 0;     /* no trees made up on open ground where the map is that good */
+  if (c == C_TREE && surveyed(t->lat, t->lon)) {                             /* there the edge of the leaves is known: a trunk stands in from it, and under the middle of a tree on its own */
+    double e = 0, u = 0, la, lo; for (k = 0; k < 8; k++) { double a = k * PI / 4; if (cover_at(t->lat + 4.2 * sin(a) / 111000, t->lon + 4.2 * cos(a) / kx, 1) == C_TREE) e += cos(a), u += sin(a); }
+    la = t->lat + 1.25 * u / 111000; lo = t->lon + 1.25 * e / kx; if (cover_at(la, lo, 1) == C_TREE) t->lat = la, t->lon = lo;
+  }
   x = (t->lon - clon) * m_per_lon(clat); y = (t->lat - clat) * m_per_lat(clat);
   for (k = 0; k < n; k++) { const float *s = seg + 12 * k; double w = fmax(s[6], s[7]) + (s[8] == 6 ? -4 : s[8] == 7 || s[8] == 8 ? -100 : 3.2); if (w > 0 && seg_d2(x, y, s[0], s[1], s[2], s[3]) < w * w) return 0; }
   if (c == C_SHRUB && h2(i, j, 9) > .03f) { t->kind = 6; t->h = 1.1f + 2.6f * h2(i >> 2, j >> 2, 10) * h2(i, j, 7) + .7f * h2(i, j, 11); t->r = 1.4f * t->h; t->turn = 2 * PI * h2(i, j, 8); return 1; }      /* a thicket, with a tree here and there */
@@ -57,7 +61,7 @@ int trees_in(double lat0, double lon0, double dla, double dlo, Tree **out)
 {
   double kx = band(lat0 + dla / 2); int64_t i, j, i0 = floor(lon0 * kx / GAP), i1 = floor((lon0 + dlo) * kx / GAP), j0 = floor(lat0 * 111000 / GAP), j1 = floor((lat0 + dla) * 111000 / GAP); int n = 0, cap = 0, ns; float *seg; int *cell; Tree t; *out = NULL;
   ns = ground_lines(lat0, lon0, dla, dlo, &seg, &cell);
-  for (j = j0; j <= j1; j++) for (i = i0; i <= i1; i++) if (tree_at(i, j, kx, &t, seg, ns, lat0 + dla / 2, lon0 + dlo / 2) && t.lat >= lat0 && t.lat < lat0 + dla && t.lon >= lon0 && t.lon < lon0 + dlo) { if (n == cap) *out = realloc(*out, (cap = cap ? 2 * cap : 64) * sizeof **out); (*out)[n++] = t; }
+  for (j = j0 - 1; j <= j1 + 1; j++) for (i = i0 - 1; i <= i1 + 1; i++) if (tree_at(i, j, kx, &t, seg, ns, lat0 + dla / 2, lon0 + dlo / 2) && t.lat >= lat0 && t.lat < lat0 + dla && t.lon >= lon0 && t.lon < lon0 + dlo) { if (n == cap) *out = realloc(*out, (cap = cap ? 2 * cap : 64) * sizeof **out); (*out)[n++] = t; }
   free(seg); free(cell); return n;
 }
 /* how high the tops of the trees are over a place, for ground whose points are res apart (9 m or more) */

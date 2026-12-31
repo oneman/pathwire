@@ -16,6 +16,8 @@ It is one world the size of the real one. You can look at all of it, or at the 3
 | ![The shipyard to DC](doc/route.jpg) | ![The shipyard](doc/shipyard.jpg) |
 | ![Enterprise in Dry Dock 12, under Big Blue](doc/drydock.jpg) | ![Dry docks 10 and 11](doc/docks.jpg) |
 | ![A Ford class carrier](doc/carrier.jpg) | ![On her flight deck](doc/deck.jpg) |
+| ![Duke of Gloucester Street, Williamsburg](doc/williamsburg.jpg) | ![The Governor's Palace](doc/palace.jpg) |
+| ![The Courthouse of 1770](doc/courthouse.jpg) | ![The old town, house by house](doc/old_town.jpg) |
 | ![The 1607 ships at Jamestown](doc/jamestown.jpg) | ![Aboard the Susan Constant](doc/susan_constant.jpg) |
 | ![James Fort](doc/james_fort.jpg) | ![Inside James Fort](doc/fort_yard.jpg) |
 | ![Paspahegh Town beside the fort](doc/paspahegh.jpg) | ![A house with its mats rolled up](doc/paspahegh_house.jpg) |
@@ -122,9 +124,16 @@ A new kind of thing is a few shapes, and copies of it all change when it does:
       box 0 0 0  2ft 2ft 2in concrete
     }
 
-One thing can be made of others: `use slab 0 2ft 0` inside another `def` stands a paving slab there.
+One thing can be made of others: `use slab 0 2ft 0` inside another `def` stands a paving slab there. A whole house is one line, and so is the fence round it:
 
-[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/mall.cfg](world/mall.cfg) has the National Mall in Washington: `goto us_capitol`, `goto lincoln_memorial`, `goto jefferson_memorial`, `goto ww2_memorial`, `goto vietnam_wall`, `goto washington_monument`. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
+    def cottage "a house with its fence" level
+      house 0 0 0  9m 6m 3m 6.4m  boards color=#dcd3bb bays=3 dormers=2 chimneys=l
+      fence pickets 1.1m  -8m -7m 0  -.6m -7m 0
+      fence gate 1.1m  -.6m -7m 0  .6m -7m 0
+      fence pickets 1.1m  .6m -7m 0  8m -7m 0
+    }
+
+[world/standard.cfg](world/standard.cfg) has the standard objects and explains the shapes. `goto ford` for the carrier, `defs folded` for her aircraft. [world/virginia.cfg](world/virginia.cfg) is the first world, with the one-off things. [world/mall.cfg](world/mall.cfg) has the National Mall in Washington: `goto us_capitol`, `goto lincoln_memorial`, `goto jefferson_memorial`, `goto ww2_memorial`, `goto vietnam_wall`, `goto washington_monument`. [world/williamsburg.cfg](world/williamsburg.cfg) has the old town of Williamsburg: `goto palace`, `goto williamsburg_capitol`, `goto bruton_church`, `goto wren_building`, `goto raleigh_tavern`, and every house by its name. [world/shipyard.cfg](world/shipyard.cfg) has the dry docks, piers and cranes of the Newport News shipyard: `goto dry_dock_12`, `goto big_blue`. [world/duck.cfg](world/duck.cfg) has the Army's research pier at Duck, North Carolina: `goto duck_pier`, `goto duck_tower`, `goto crab_1`. [world/wright.cfg](world/wright.cfg) has the Wright brothers' field at Kill Devil Hills, 11 miles down the beach from it: `goto wright_flyer`, `goto flight_4`, `goto wright_monument`. `add wright_flyer` puts a Flyer wherever you are. [world/jamestown.cfg](world/jamestown.cfg) has the three ships of 1607: `goto susan_constant`. [world/james_fort.cfg](world/james_fort.cfg) has the fort behind them: `goto james_fort`. [world/paspahegh.cfg](world/paspahegh.cfg) has the Powhatan town in the woods beside it: `goto paspahegh`.
 
 ## What you place stays
 
@@ -166,12 +175,12 @@ A run cannot break a world: whatever in it no longer fits, because the thing it 
 
 ## How rough
 
-* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 2 m in the yard itself. On the Outer Banks they are 65 m apart, 10 m in Duck and Kill Devil Hills, and 2 m round the pier and on the Wright brothers' field. In the middle of Washington they are 10 m apart, 2 m on the National Mall, and half a metre where the ground is part of a memorial. The rest of the world is crude, about 9 km.
+* Heights are samples about 280 m apart over Virginia, 70 m along the way from the shipyard to DC, 30 m in James City County and round the shipyard, 2 m in the yard itself. On the Outer Banks they are 65 m apart, 10 m in Duck and Kill Devil Hills, and 2 m round the pier and on the Wright brothers' field. They are 2 m apart in the old town of Williamsburg. In the middle of Washington they are 10 m apart, 2 m on the National Mall, and half a metre where the ground is part of a memorial. The rest of the world is crude, about 9 km.
 * On the far side, samples are about 1 km apart from the Hindu Kush to Sichuan, 250 m along the Himalaya, Karakoram, Pamir and Tian Shan and in New Zealand's Southern Alps, Papua, Borneo, Japan and Kamchatka, and 65 m round 25 famous summits: `goto everest 25km 0 70`, `goto k2 14km 20 72`, `goto aoraki`.
 * Those heights are radar, which runs low on sharp summits: usually 40 to 250 m under the published height (Everest is 8729 m here, not 8849). Namcha Barwa is the worst, with the ground at its summit about 1500 m too low. `info everest` has the published height.
 * The surf is worked out, not forecast: one swell every 9 seconds, square on to the beach, over a bed that is a plain beach's with one bar 150 m out. Where the edge of the water is comes from the map. Only the ray tracer draws it.
 * Finer than that, the ground's texture is made up. It is there so that there is something to see, not because it is so.
-* The map says which squares are wooded, not where each tree stands: those are made up, and so are the lone trees in open country. Where the ground is mapped to 2 m, at Duck's pier, the Wright brothers' field and on the National Mall, grass and sand have none.
+* The map says which squares are wooded, not where each tree stands: those are made up, and so are the lone trees in open country. Where the ground is mapped to 2 m, at Duck's pier, the Wright brothers' field, in old Williamsburg and on the National Mall, grass and sand have none.
 * I-64, I-95, I-395 and I-664 have the lanes the map says, 12 ft each, and standard shoulders. Other roads are one width for their kind.
 * The bridges within 400 m of that route are where the map has them, but the map does not say how high they are. The Wilson Bridge has its published 70 ft over the channel; for the rest it is worked out: 16 ft 6 in over what they cross, straight from end to end, and ramps no steeper than their kind of road where there is room. Railings, piers and banks are made up. Away from the route roads lie on the ground. `on=bridge` puts a thing on one.
 * Plain buildings are outlines from the map pulled up to a height, which is often a guess. In the shipyard 1,441 of them have the height a laser scan measured in 2013.
@@ -181,7 +190,9 @@ A run cannot break a world: whatever in it no longer fits, because the thing it 
 * The monument, markers, sheds and visitor center on the Wright brothers' field are where a laser scan of 2019 to 2020 has them. The four markers come out at 120.3, 174.9, 200.4 and 851.9 ft from the boulder, and the flights were 120, 175, 200 and 852 ft. 1,922 buildings in the town round it have measured heights. The monument's carving, the boulder's faces, doors, windows and colours are by eye. The Flyer itself is in Washington.
 * The Capitol, the Lincoln, Jefferson, World War II and Vietnam memorials and the Washington Monument's flags are where a laser scan of 2014 has them, to about 10 to 20 cm: outlines, terraces, stairs, columns and domes. The words on the walls, the 36 states and their years, the 56 pillars' names and the 4,048 gold stars are the real ones. Colours, windows and doors, carving and faces are by eye, and so is which side of the World War II Memorial its first pillar is on. The Capitol is empty inside, and the names on the Vietnam wall are left out.
 * 10,043 buildings round the Mall have the height that scan measured. The museums are still the map's plain outlines, two of them with their domes, and the Korean War, Martin Luther King and Grant memorials are not here yet.
-* Roads in tunnels are not drawn.
+* The old town of Williamsburg is 574 houses, stables, kitchens and privies where the map has them, each with its name. A laser scan of 2013 gave every one its walls' height, its roof's shape and pitch, its chimneys and its dormers: a typical roof is within 20 cm of the scan, and where trees hid a small one its height is a guess. The Governor's Palace, the Capitol, the Courthouse, the Magazine, Bruton Parish Church and the Wren Building are made by hand from the same scan and from descriptions of them. The fences, gates and garden walls, 23 km of them, are the map's. Windows, doors, steps and most colours are by eye, all are empty inside, and the gardens' beds and hedges are not here yet.
+* 877 other buildings round that town have the height that scan measured.
+* Roads in tunnels are not drawn. The Colonial Parkway goes under Williamsburg, and only its two mouths are to be seen. It and the old town's streets have no lines painted on them, as they have none.
 * Landmarks are the published size overall and eyeballed in between. Definitions that say "about" are looser.
 * The Ford class carrier's deck, elevators, catapults, wires and island are where an overhead photo of CVN 78 has them, to about half a metre. How high things on her sides and island stand is by eye.
 
@@ -196,7 +207,8 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/runs.c    runs: record, play     tools/share.sh  and send them to GitHub
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
-    src/trees.c   where trees stand      src/con.c     console and labels
+    src/trees.c   where trees stand      src/house.c   a house or a fence from one line
+    src/con.c     console and labels
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
     src/sound.c   what you hear: pipewire
 

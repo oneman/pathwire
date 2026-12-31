@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""scan.py - places measured from laser scans: the Newport News shipyard, Duck with the Army's pier, Kill Devil Hills, and the National Mall.
+"""scan.py - places measured from laser scans: the Newport News shipyard, Duck with the Army's pier, Kill Devil Hills, the National Mall, and Williamsburg.
 
     v/bin/pip install laspy lazrs           besides what bake.py needs
     v/bin/python tools/scan.py ground         data/waterfront.*.pwl: the shipyard's ground, seawalls and dock floors, 2 m
     v/bin/python tools/scan.py beach duck     data/duck_beach.*.pwl: dunes and beach round the pier at Duck, 2 m
     v/bin/python tools/scan.py beach kdh      data/first_flight.*.pwl: the hill and the field where the Wrights flew, 2 m
     v/bin/python tools/scan.py mall           data/mall.*.pwl: the National Mall, 2 m, and ww2, vietnam and jefferson, the ground at those memorials, half a metre
-    v/bin/python tools/scan.py roofs shipyard | roofs duck | roofs kdh | roofs mall
+    v/bin/python tools/scan.py town           data/williamsburg.*.pwl: the old town from the college to the Capitol, 2 m
+    v/bin/python tools/scan.py roofs shipyard | roofs duck | roofs kdh | roofs mall | roofs town
                                               how high the buildings in data/blocks.pwb are, once each after bake.py buildings
 
-The shipyard was flown in March 2013 (USGS, VA_Norfolk_2013, about 4 points a square metre), Duck and Kill Devil Hills from November 2019 to
+The shipyard and Williamsburg were flown in March 2013 (USGS, VA_Norfolk_2013, about 4 points a square metre), Duck and Kill Devil Hills from November 2019 to
 June 2020 (NOAA, NC_HurFlo, after Hurricane Florence; about 25, of which every eighth is used), Washington in 2014 (USGS, NCR). Amazon keeps each as one tree of
 tiles (Entwine). Heights are over NAVD 88, which is sea level here to a hand's breadth.
 """
@@ -68,22 +69,25 @@ def fetch(name, scan, box, deep=99, top=95):
     np.save(f, a); return a
 
 def points():                                                        # the shipyard's: across, along, height, kind
-    a = fetch('shipyard', 'USGS_LPC_VA_Norfolk_2013_LAS_2015', BOX); return np.c_[yard(a[:, 0], a[:, 1]) + (a[:, 2], a[:, 3])].astype(np.float32)
+    a = fetch('shipyard', HAMPTON, BOX); return np.c_[yard(a[:, 0], a[:, 1]) + (a[:, 2], a[:, 3])].astype(np.float32)
 
 NOAA = 'NC_HurFlo_NOAA_12_2020'
 # the 10 m layer, the 2 m one inside it, where houses are measured, where the ground is, down to how many halvings the scan is read
 SPOTS = {'duck': ('duck', 'duck_beach', (36.1680, 36.2000, -75.7700, -75.7390), (36.1790, 36.1866, -75.7575, -75.7440), 14),
   'mall': ('washington', 'mall', (38.8680, 38.9100, -77.0650, -77.0000), (38.8790, 38.8995, -77.0545, -77.0030), 10),
+  'town': ('peninsula', 'williamsburg', (37.2625, 37.2800, -76.7145, -76.6860), (37.2664, 37.2774, -76.7110, -76.6890), 99),
   'kdh': ('kill_devil', 'first_flight', (36.0050, 36.0320, -75.6800, -75.6470), (36.0105, 36.0265, -75.6755, -75.6625), 13)}
 # the terrace of the Wright monument, a star: metres right and ahead of its middle, for someone who looks along the way its north point does
 STAR_AT = 36.01427, -75.6679, 352.3
 STAR = [(1.12, 19.56), (3.9, 13.17), (9.3, 9.53), (17.21, 9.04), (15.92, 7.02), (12.13, 3.21), (10.55, -3.54), (12.85, -9.97), (11.71, -10.6), (7.98, -8.97)]; STAR += [(.84 - x, y) for x, y in STAR[::-1]]
 def star(la, lo):
     b = math.radians(STAR_AT[2]); e, n = (lo - STAR_AT[1]) * 90147.4, (la - STAR_AT[0]) * 110959.3; return e * math.cos(b) - n * math.sin(b), e * math.sin(b) + n * math.cos(b)
-GONE = [(36.01872, -75.66699), (38.889281, -77.049502), (38.88884, 38.88999, -77.04117, -77.03960), (38.89055, 38.89145, -77.04850, -77.04675), (38.88783, -77.04772), (38.88977, -77.01292), (38.89009, -77.01292), (38.88947, -77.01292)]              # on the map but taken down: the pavilion of 2003 at Kill Devil Hills, in 2014. The steps to the Lincoln Memorial are a building on it, and so are the Korean War and Grant memorials, which are not here. The World War II
+GONE = [(36.01872, -75.66699), (38.889281, -77.049502), (38.88884, 38.88999, -77.04117, -77.03960), (38.89055, 38.89145, -77.04850, -77.04675), (38.88783, -77.04772), (38.88977, -77.01292), (38.89009, -77.01292), (38.88947, -77.01292), (37.27123, -76.70835), (37.27082, -76.70902), (37.27046, -76.70828)]              # on the map but taken down: the pavilion of 2003 at Kill Devil Hills, in 2014. The steps to the Lincoln Memorial are a building on it, and so are the Korean War and Grant memorials, which are not here. The World War II
 # Memorial's pillars and the Vietnam wall are too, and stand in world/mall.cfg instead: all in those boxes, bottom, top, left and right, goes
-NCR = 'USGS_LPC_MD_VA_Sandy_NCR_2014_LAS_2015'
-def spot_points(w): return fetch(w, NOAA, SPOTS[w][2], SPOTS[w][4]) if w != 'mall' else fetch(w, NCR, SPOTS[w][2], SPOTS[w][4], 300)
+NCR = 'USGS_LPC_MD_VA_Sandy_NCR_2014_LAS_2015'; HAMPTON = 'USGS_LPC_VA_Norfolk_2013_LAS_2015'
+TOWN = 37.2712, -76.7000, 88690., 110985.                            # the middle of Williamsburg, and metres to a degree of lon and lat there
+OLD = [(-76.7064, 37.2678), (-76.6990, 37.2678), (-76.6990, 37.2684), (-76.6895, 37.2684), (-76.6895, 37.2728), (-76.6962, 37.2728), (-76.6990, 37.2732), (-76.7003, 37.2758), (-76.7064, 37.2758)]      # its old streets: yards and gardens, not town, whatever ten metre squares say
+def spot_points(w): return fetch(w, *{'mall': (NCR, SPOTS[w][2], SPOTS[w][4], 300), 'town': (HAMPTON, SPOTS[w][2], SPOTS[w][4], 120)}.get(w, (NOAA, SPOTS[w][2], SPOTS[w][4])))
 
 def inside(poly, x, y, more=0):                                      # more: out past the edge, or in from it
     import shapely
@@ -162,19 +166,23 @@ def mall():
     a = spot_points('mall'); lay(a, 'mall', SPOTS['mall'][3], 50000)
     for fine, B in CLOSE.items(): lay(a, fine, B, 200000)
 
+def town():
+    """data/williamsburg.*.pwl: the old town of Williamsburg from the college to the Capitol, the same way, 2 m and 1 m."""
+    lay(spot_points('town'), 'williamsburg', SPOTS['town'][3], 50000, 'town')
+
 CLOSE = {'ww2': (38.88870, 38.89005, -77.04130, -77.03960), 'vietnam': (38.89045, 38.89150, -77.04870, -77.04670), 'jefferson': (38.88080, 38.88250, -77.03840, -77.03470)}
-def lay(a, fine, B, per):
+def lay(a, fine, B, per, where='mall'):
     import shapely, pyarrow.compute as pc
     from bake import cached, overture, tunnels
     from scipy import ndimage
-    name, _, _, all_, _ = SPOTS['mall']; la, lo = grid(*B, per); a = a[(a[:, 0] > B[0]) & (a[:, 0] < B[1]) & (a[:, 1] > B[2]) & (a[:, 1] < B[3])]; shape = len(la), len(lo)
+    name, _, _, all_, _ = SPOTS[where]; la, lo = grid(*B, per); a = a[(a[:, 0] > B[0]) & (a[:, 0] < B[1]) & (a[:, 1] > B[2]) & (a[:, 1] < B[3])]; shape = len(la), len(lo)
     j, i = np.floor((B[1] - a[:, 0]) * per).astype(int).clip(0, shape[0] - 1), np.floor((a[:, 1] - B[2]) * per).astype(int).clip(0, shape[1] - 1); z, kind = a[:, 2], a[:, 3]
-    kx, ky = 86761., 111013.; metres = lambda g: shapely.transform(shapely.from_wkb(g), lambda p: (p - (B[2], B[0])) * (kx, ky))
-    def get(theme, type_, *cols, want=None): return cached(('mall', type_, cols, all_), lambda: overture(theme, type_, all_, ['id', 'class', 'names', 'geometry', *cols], want))
+    kx, ky = {'mall': (86761., 111013.), 'town': TOWN[2:]}[where]; metres = lambda g: shapely.transform(shapely.from_wkb(g), lambda p: (p - (B[2], B[0])) * (kx, ky))
+    def get(theme, type_, *cols, want=None): return cached((where, type_, cols, all_), lambda: overture(theme, type_, all_, ['id', 'class', 'names', 'geometry', *cols], want))
     def squares(g, q):                                               # which squares of a grid of q to a degree a shape covers
         from rasterio import features, transform; h, w = (len(x) for x in grid(*B, q)); return features.rasterize(g, (h, w), transform=transform.Affine(kx / q, 0, 0, 0, -ky / q, h * ky / q), dtype='uint8').astype(bool) if g else np.zeros((h, w), bool)
     g = kind == 2; m = np.ones(len(a), bool)
-    cuts = [(shapely.Polygon([((lo0 - B[2]) * kx + e, (la0 - B[0]) * ky + q) for e, q in ring]), most) for la0, lo0, most, ring in CUT]
+    cuts = [(shapely.Polygon([((lo0 - B[2]) * kx + e, (la0 - B[0]) * ky + q) for e, q in ring]), most) for la0, lo0, most, ring in CUT if where == 'mall']
     cell = kx / per
     for c, _ in cuts: m &= ~squares([c.buffer(.4 * cell)], per)[j, i]
     g &= m; n = np.zeros(shape); t = n.copy(); np.add.at(n, (j[g], i[g]), 1); np.add.at(t, (j[g], i[g]), z[g]); low = np.full(shape, np.inf)
@@ -210,20 +218,22 @@ def lay(a, fine, B, per):
         far = shapely.distance(pt, p.boundary) * np.where(shapely.contains(p, pt), -1, 1) / cell; e = tuple(e.T); f[e] = np.clip(.5 - far, 0, 1); v[e] = np.where(v[e] > lv, lv + (v[e] - lv) * np.clip(far - back, 0, 1), np.where(far < back, lv, v[e])); w = np.maximum(w, f)
         if not big: print('  %-28s %6d m2, its water at %.2f m' % ((r['names'] or {}).get('primary') or r['class'], p.area, lv))
     write_layer(fine, 'h', B[1], B[2], per, v, .1 if per < 1e5 else .05); write_layer(fine, 'w', B[1], B[2], per, np.round(w * 255))
-    if fine != 'mall': return
+    if fine != SPOTS[where][1]: return
     up = z - v[j, i]; top = np.zeros(shape); q = np.isin(kind, (1, 17)) & (up < 45); np.maximum.at(top, (j[q], i[q]), up[q])
     rough = ndimage.maximum_filter(top, 3) - ndimage.minimum_filter(top, 3); house = squares([metres(r['geometry']).buffer(1.5) for r in get('buildings', 'building')], per); mid = ndimage.median_filter(top, 3)
     high = lambda r: r['class'] in ('motorway', 'standard_gauge', 'subway') or 'is_bridge' in {v for x in (r['road_flags'] or []) + (r['rail_flags'] or []) for v in x['values']}
     house |= squares([metres(r['geometry']).buffer(14 if r['class'] == 'motorway' else 9) for r in way if high(r)], per)                             # nor does anything grow on a viaduct
     tree = (mid > 4.5) & (ndimage.median_filter(rough, 5) > 1.2) & ~house & (w < .5); bush = (mid > 1) & ~tree & ~house & (w < .5) & (ndimage.median_filter(rough, 3) > .5)
+    if where == 'town': tree &= ~ndimage.binary_opening(top < 2, np.ones((2, 2)))      # a gap in the leaves, such as a street's, stays one
     c, lat1, lon0, q, _ = read_layer(name, 'c'); y, x = grid(*B, per * 2); k = c[np.ix_(((lat1 - y) * q).astype(int), ((x - lon0) * q).astype(int))]; k = np.where(np.isin(k, (1, 2, 3, 4, 6, 8, 9)), 3, 5).astype(np.uint8)       # grown or built
+    old = shapely.transform(shapely.Polygon(OLD), lambda p: (p - (B[2], B[0])) * (kx, ky)); k[squares([old], per * 2) if where == 'town' else np.zeros(k.shape, bool)] = 3
     use = get('base', 'land_use'); there = get('base', 'infrastructure')
-    wide = {'service': 5.5, 'footway': 2.4, 'cycleway': 2.4, 'path': 2, 'steps': 3, 'pedestrian': 5}; soft = lambda r: {x['value'] for x in r['road_surface'] or []} & {'gravel', 'unpaved', 'dirt'}
+    wide = {'service': 5.5, 'footway': 2.4, 'cycleway': 2.4, 'path': 2, 'steps': 3, 'pedestrian': 5}; soft = lambda r: {x['value'] for x in r['road_surface'] or []} & {'gravel', 'unpaved', 'dirt'} or where == 'town' and r['class'] in ('footway', 'path') and not {x['value'] for x in r['road_surface'] or []} & {'paved', 'asphalt', 'concrete', 'paving_stones'} and old.contains(metres(r['geometry']))
     k[squares([metres(r['geometry']) for r in use if r['class'] in ('grass', 'garden', 'flowerbed', 'pitch')], per * 2)] = 3
     k[squares([p for p in (metres(r['geometry']) for r in use + there if r['class'] in ('pedestrian', 'parking', 'plaza')) if p.geom_type.endswith('Polygon')], per * 2)] = 5
     for s in (0, 1):
-        g = [p.buffer((max(wide[r['class']], 6) if s else wide[r['class']]) / 2, cap_style='flat') for p, r in ((metres(r['geometry']), r) for r in way if r['class'] in wide and bool(soft(r)) == s) if p.geom_type.endswith('LineString')]; k[squares(g, per * 2)] = 6 if s else 5; print('  %d walks and drives, %s' % (len(g), ('paved', 'gravel')[s]))
-    for la0, lo0, b in ((38.8892753, -77.0501738, (35, -30, 88, 30)), (38.8893919, -77.0404867, (28, -22, 72, 28))): k[squares([shapely.transform(shapely.box(*b), lambda p: p + ((lo0 - B[2]) * kx, (la0 - B[0]) * ky))], per * 2) & ndimage.binary_closing(k == 5, iterations=5)] = 5             # steps the map leaves out before the Lincoln Memorial and into the World War II Memorial
+        g = [p.buffer((max(wide[r['class']], 6) if s and not (where == 'town' and r['class'] in ('footway', 'path')) else wide[r['class']]) / 2, cap_style='flat') for p, r in ((metres(r['geometry']), r) for r in way if r['class'] in wide and bool(soft(r)) == s) if p.geom_type.endswith('LineString')]; k[squares(g, per * 2)] = 6 if s else 5; print('  %d walks and drives, %s' % (len(g), ('paved', 'gravel')[s]))
+    for la0, lo0, b in () if where != 'mall' else ((38.8892753, -77.0501738, (35, -30, 88, 30)), (38.8893919, -77.0404867, (28, -22, 72, 28))): k[squares([shapely.transform(shapely.box(*b), lambda p: p + ((lo0 - B[2]) * kx, (la0 - B[0]) * ky))], per * 2) & ndimage.binary_closing(k == 5, iterations=5)] = 5             # steps the map leaves out before the Lincoln Memorial and into the World War II Memorial
     k[squares([c for c, most in cuts if type(most) is tuple], per * 2)] = 5; two = lambda m: np.repeat(np.repeat(m, 2, 0), 2, 1); k[two(bush) & (k == 3)] = 2; k[two(tree)] = 1; deep = ndimage.binary_erosion(wet, iterations=2); at = tuple(ndimage.distance_transform_edt(wet, return_distances=False, return_indices=True)); k = np.where(deep, 8, k[at])          # what is on land goes on a little way under water, or the edge shows as sand
     write_layer(fine, 'c', B[1], B[2], per * 2, k); print('trees over %.1f %% of it, bushes %.1f %%' % (100 * tree.mean(), 100 * bush.mean()))
 
@@ -270,6 +280,7 @@ def roofs(where):
         lon, lat = p[:, 0], p[:, 1]
         if hole or lat.min() < box[0] + 1e-4 or lat.max() > box[1] - 1e-4 or lon.min() < box[2] + 1e-4 or lon.max() > box[3] - 1e-4: continue
         if any(lat.min() < g[0] < lat.max() and lon.min() < g[1] < lon.max() if len(g) == 2 else g[0] < lat.mean() < g[1] and g[2] < lon.mean() < g[3] for g in GONE): put(at, 0); n[0] += 1; continue
+        if where == 'town' and shapely.contains_xy(shapely.Polygon(OLD), lon.mean(), lat.mean()): put(at, 0); n[0] += 1; continue      # every house there stands in world/williamsburg.cfg
         X, Y = frame(lat, lon); mx, my = X.mean(), Y.mean(); pier = yd and any(x0 < mx < x1 and y0 < my < y1 for x0, x1, y0, y1 in PIERS); out = shapely.Polygon(np.c_[X, Y]).buffer(0)
         if any(q.intersection(out).area > 1 for q in docks) or yd and not (pier or inside(SHORE, mx, my)): put(at, 0); n[0] += 1; continue
         e = ground(lat, lon); lo, hi = e.min(), max(e.max(), 2.45 if pier else 0); i0, i1 = np.searchsorted(x, (X.min(), X.max())); m = np.arange(i0, i1)[(y[i0:i1] > Y.min()) & (y[i0:i1] < Y.max())]
@@ -282,4 +293,4 @@ def roofs(where):
     print('%d in docks or water, or gone, taken away, %d not there when scanned, %d measured' % tuple(n))
 
 if __name__ == '__main__':
-    {'ground': ground, 'beach': beach, 'roofs': roofs, 'mall': mall}[sys.argv[1]](*sys.argv[2:])
+    {'ground': ground, 'beach': beach, 'roofs': roofs, 'mall': mall, 'town': town}[sys.argv[1]](*sys.argv[2:])

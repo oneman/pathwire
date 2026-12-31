@@ -413,11 +413,11 @@ def pieces(r, also=()):
                {v for x in r['road_flags'] or [] if on(x['between']) for v in x['values']}, next((i for i, x in ways if on(x)), 0), m)
 
 def tunnels(rows, least=150):
-    """The motorways' tunnels: id -> where along it. Shorter ones are underpasses, open at both ends, and the ground is dug for those."""
+    """The roads' tunnels: id -> where along it. Shorter ones are underpasses, open at both ends, and the ground is dug for those."""
     import shapely, shapely.ops
     g, at = [], []
     for r in rows:
-        for f in r['road_flags'] or [] if r['class'] == 'motorway' else []:
+        for f in r['road_flags'] or [] if 'road_flags' in r else []:
             if 'is_tunnel' in f['values']: a, b = f['between'] or (0., 1.); q = shapely.ops.substring(shapely.from_wkb(r['geometry']), a, b, normalized=True); g.append(shapely.transform(q, lambda p, c=np.cos(np.radians(q.centroid.y)): p * (111320 * c, 110990))); at.append((r['id'], (a, b)))
     if not g: return {}
     u, out = shapely.union_all([x.buffer(1) for x in g]), {}
@@ -437,9 +437,19 @@ def tags_of(got):
     print('  lanes known for %d of %d ways' % (sum('lanes' in t for t in tags.values()), len(ids)), flush=True)
     return tags
 
-RANK = {'motorway': 0, 'trunk': 1, 'primary': 2, 'secondary': 3, 'tertiary': 4, 'residential': 5, 'unclassified': 5, 'living_street': 5, 'service': 5, 'standard_gauge': 9, 'subway': 9}
+RANK = {'motorway': 0, 'trunk': 1, 'primary': 2, 'secondary': 3, 'tertiary': 4, 'residential': 5, 'unclassified': 5, 'living_street': 5, 'pedestrian': 5, 'service': 5, 'standard_gauge': 9, 'subway': 9}
 def lanes_of(r, flags, t):                                         # a motorway's lanes, and is it a ramp
     ramp = r['subclass'] == 'link' or 'is_link' in flags; n = re.match(r'[1-9]\d*', t.get('lanes', '')); return min(15, int(n[0])) if n else 1 if ramp else 2, int(ramp)
+
+OLD_TOWN = (37.2660, 37.2780, -76.7115, -76.6880)                     # Williamsburg
+def plain(r):
+    """Roads nobody painted a line on: half as wide as they are, in half metres; 0 for the rest. The Colonial Parkway is 30 ft of river gravel in concrete, and the old streets of
+    Williamsburg look like dirt."""
+    import shapely.wkb
+    n = (r['names'] or {}).get('primary') or ''
+    if n == 'Colonial Parkway' and r['subclass'] != 'link': return 9
+    if r['class'] not in ('living_street', 'pedestrian'): return 0
+    x0, y0, x1, y1 = shapely.wkb.loads(r['geometry']).bounds; return (11 if 'Duke of Gloucester' in n else 7) if y0 > OLD_TOWN[0] and y1 < OLD_TOWN[1] and x0 > OLD_TOWN[2] and x1 < OLD_TOWN[3] else 0
 
 def network(got):
     """every road and railway within some 400 m of the way from the shipyard to DC, and of the motorways beside it"""
@@ -512,7 +522,7 @@ def raised(got, tags):
         cut = sorted({0., 1.} | {k for b in [x['between'] for x in fl + lv] + ([b for _, b in ways] if m0 else []) for k in b or []})
         for a, b in zip(cut, cut[1:]):
             m = (a + b) / 2; on = lambda x: not x or x[0] <= m <= x[1]; f = {v for x in fl if on(x['between']) for v in x['values']}
-            out.append((b, *(lanes_of(r, f, tags.get(next((i for i, x in ways if on(x)), 0), {})) if m0 else (0, int(r['subclass'] == 'link'))), f, next((x['value'] for x in lv if on(x['between'])), 0)))
+            out.append((b, *(lanes_of(r, f, tags.get(next((i for i, x in ways if on(x)), 0), {})) if m0 else (plain(r), 2) if plain(r) else (0, int(r['subclass'] == 'link'))), f, next((x['value'] for x in lv if on(x['between'])), 0)))
         return q, s, total, out
     roads = decks.build(rows, cuts, RANK); on = []
     for o in roads:
@@ -534,11 +544,12 @@ def old_lines(classes):                                            # what lines.
 
 def lines():
     """A line's class is in the low byte. Above it: 4 bits of how many lanes and 1 for a ramp, for motorways, 1 for what is
-    on a bridge or a bank, and so is in decks.pwd too, and 1 for what is in a tunnel.
+    on a bridge or a bank, and so is in decks.pwd too, and 1 for what is in a tunnel. On other roads that ramp bit says nothing is
+    painted there, and the 4 bits are half its width in half metres.
     Such a line runs the way the traffic does and is one carriageway; the others are the whole road."""
     import shapely, shapely.wkb, pyarrow.compute as pc
     from shapely.geometry import shape, box
-    want = [(STATES, ['motorway', 'trunk']), (CORR, ['primary', 'secondary']), (LAYERS['outer_banks'][:4], ['trunk', 'primary', 'secondary'])] + [(b, ['tertiary', 'residential', 'unclassified', 'living_street']) for b in LOCAL]
+    want = [(STATES, ['motorway', 'trunk']), (CORR, ['primary', 'secondary']), (LAYERS['outer_banks'][:4], ['trunk', 'primary', 'secondary'])] + [(b, ['tertiary', 'residential', 'unclassified', 'living_street']) for b in LOCAL] + [(OLD_TOWN, ['pedestrian'])]
     got, seen, groups = [], set(), {}
     for w in want:
         rs = cached(('roads', w), lambda: overture('transportation', 'segment', w[0], ['id', 'class', 'subclass', 'names', 'routes', 'road_flags', 'sources', 'geometry'], (pc.field('subtype') == 'road') & pc.field('class').isin(w[1])))
@@ -551,8 +562,9 @@ def lines():
         if r['class'] != 'motorway':
             hide = {'is_tunnel', 'is_abandoned', 'is_disused', 'is_under_construction'} & {v for x in r.get('rail_flags') or [] for v in x['values']}
             if not hide:
-                for q, _, _, _, m in pieces(r, [k for b in u for k in b]) if u else [(np.asarray(shapely.wkb.loads(r['geometry']).coords)[:, :2], 0, 0, 0, 0)]:
-                    groups.setdefault((RANK[r['class']] | high(m), title(r['routes'] or [], r['names'])), []).append(shapely.LineString(q))
+                dug = deep.get(r['id'], []); old = plain(r)
+                for q, _, _, _, m in pieces(r, [k for b in u + dug for k in b]) if u or dug else [(np.asarray(shapely.wkb.loads(r['geometry']).coords)[:, :2], 0, 0, 0, 0)]:
+                    groups.setdefault((RANK[r['class']] | (old << 8 | 1 << 12 if old else 0) | high(m) | any(a <= m <= b for a, b in dug) << 14, title(r['routes'] or [], r['names'])), []).append(shapely.LineString(q))
             continue
         for q, rt, flags, way, m in pieces(r, [k for b in u for k in b]):
             t = tags.get(way, {})
