@@ -174,7 +174,7 @@ static void draw_roads(Fb *f, int k)
     if (!moved) turn = 0;
     for (i = m = 0; i < nlines; i++) {
       const Line *l = &lines[i]; const char *nm = line_names[l->name]; int b, step;
-      if (l->cls > maxc || !*nm || l->la1 < la - dy || l->la0 > la + dy || l->lo1 < lo - dx || l->lo0 > lo + dx || strlen(nm) > 26) continue;
+      if (l->cls > maxc || l->under || !*nm || l->la1 < la - dy || l->la0 > la + dy || l->lo1 < lo - dx || l->lo0 > lo + dx || strlen(nm) > 26) continue;
       for (b = 0; b < n && at[b].name != l->name; b++) ;
       if (b < n) continue;
       for (b = 0; b < m && best[b].name != l->name; b++) ;

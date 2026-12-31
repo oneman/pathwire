@@ -412,8 +412,10 @@ static void tri(const Part *p, V3 a, V3 b, V3 c, uint32_t info)
   ti[tn++] = info;
 }
 static void quad(const Part *p, V3 a, V3 b, V3 c, V3 d, uint32_t info) { tri(p, a, b, c, info); tri(p, a, c, d, info); }
+/* how many flat pieces go round something round: off by a five thousandth of its radius, or for a small part of a large thing by what you would not see beside the whole */
+static int sides(double r, double whole) { double e = fmax(r * .0002, whole * 1.5e-5), n = PI / acos(1 - fmin(e / fmax(r, 1e-12), .5)); return (int)clampd(ceil(n / 4) * 4, 12, 160); }
 /* faces: 0 -x, 1 +x, 2 -y, 3 +y, 4 bottom, 5 top, 6 round */
-static void part_mesh(const Part *p, const Ent *e, int k)
+static void part_mesh(const Part *p, const Ent *e, int k, double whole)
 {
   double x = p->s[0] / 2, y = p->s[1] / 2, h = p->s[2]; int j; uint32_t I = k << 8;
   switch (p->kind) {
@@ -424,7 +426,7 @@ static void part_mesh(const Part *p, const Ent *e, int k)
     quad(p, q[0], q[1], q[5], q[4], I | 2); quad(p, q[1], q[2], q[6], q[5], I | 1); quad(p, q[2], q[3], q[7], q[6], I | 3); quad(p, q[3], q[0], q[4], q[7], I); quad(p, q[3], q[2], q[1], q[0], I | 4); if (tx > 0 && ty > 0) quad(p, q[4], q[5], q[6], q[7], I | 5);
     break; }
   case P_CYL: {
-    double r0 = p->s[0], r1 = p->t[0], a = 0, b; int n = 160;
+    double r0 = p->s[0], r1 = p->t[0], a = 0, b; int n = sides(fmax(r0, r1), whole);
     for (j = 1; j <= n; j++, a = b) {
       V3 a0, a1, b0, b1; b = 2 * PI * j / n; a0 = v3(r0 * cos(a), r0 * sin(a), 0); b0 = v3(r0 * cos(b), r0 * sin(b), 0); a1 = v3(r1 * cos(a), r1 * sin(a), h); b1 = v3(r1 * cos(b), r1 * sin(b), h);
       if (r1 <= 0) tri(p, a0, b0, a1, I | 6); else quad(p, a0, b0, b1, a1, I | 6);
@@ -432,7 +434,7 @@ static void part_mesh(const Part *p, const Ent *e, int k)
     }
     break; }
   case P_BALL: {
-    int n = 48, m = 96, u, v;
+    int m = sides(fmax(p->s[0], fmax(p->s[1], h)), whole), n, u, v; m = m > 96 ? 96 : m; n = m / 2;
     for (v = 0; v < n; v++) for (u = 0; u < m; u++) {
       V3 q[4]; for (j = 0; j < 4; j++) { double t = PI * (v + (j > 1)) / n - PI / 2, g = 2 * PI * (u + (j == 1 || j == 2)) / m; q[j] = v3(p->s[0] * cos(t) * cos(g), p->s[1] * cos(t) * sin(g), h * sin(t)); }
       if (v == 0) tri(p, q[0], q[2], q[3], I | 6); else if (v == n - 1) tri(p, q[0], q[1], q[2], I | 6); else quad(p, q[0], q[1], q[2], q[3], I | 6);
@@ -474,7 +476,7 @@ static void find_objects(void)
   for (i = 0; i < nents; i++) {
     Ent *e = &ents[i]; const Def *d = &defs[e->def]; uint64_t key; Mesh *s; ent_mesh[i] = -1; if (!d->npart) continue;
     key = def_key(d, e); for (k = 0; k < nmesh && mesh[k]->key != key; k++) ;
-    if (k == nmesh) { if (nmesh == cmesh) mesh = realloc(mesh, (cmesh = cmesh ? 2 * cmesh : 64) * sizeof *mesh); s = mesh[nmesh++] = calloc(1, sizeof *s); s->key = key; tn = 0; for (n = 0; n < d->npart; n++) part_mesh(&d->part[n], e, n); s->ntri = tn; s->v = malloc(tn * 36 + 1); s->tri = malloc(tn * 4 + 1); memcpy(s->v, tv, tn * 36); memcpy(s->tri, ti, tn * 4); }
+    if (k == nmesh) { if (nmesh == cmesh) mesh = realloc(mesh, (cmesh = cmesh ? 2 * cmesh : 64) * sizeof *mesh); s = mesh[nmesh++] = calloc(1, sizeof *s); s->key = key; tn = 0; for (n = 0; n < d->npart; n++) part_mesh(&d->part[n], e, n, d->r); s->ntri = tn; s->v = malloc(tn * 36 + 1); s->tri = malloc(tn * 4 + 1); memcpy(s->v, tv, tn * 36); memcpy(s->tri, ti, tn * 4); }
     s = mesh[k]; if (!s->ntri) continue;
     ent_mesh[i] = k; if (!s->used) { s->used = 1; s->part0 = ngpart; for (n = 0; n < d->npart; n++) part_record(d, &d->part[n], e); }
     if (!s->m.chunk) {
@@ -491,13 +493,23 @@ static void find_objects(void)
 typedef struct { int ix, iy, used, n, seen, live; V3 mid; float (*m)[13]; Tree *t; } Wood;    /* m: 3 x 4 for each, from the middle; then what it is */
 #define NWOOD 4096
 static Wood *wood[NWOOD]; static Wood *woods[MAXSLOT], *grow[MAXSLOT]; static int nwoods, ngrow, nwood; static Mesh kinds[7]; static Mem m_kinds; static int wood_ents;
+static int touches(const Ent *e, V3 p, const Tree *t)                        /* trees=close: they may stand anywhere in its circle but on it. p: from its place to the tree's foot */
+{
+  double x = vdot(p, e->bx), y = vdot(p, e->by), z = vdot(p, e->bz); int k;
+  for (k = 0; k < defs[e->def].npart; k++) {
+    const Part *q = &defs[e->def].part[k]; double top = q->hi.z * e->sc[2] - z, m = top > 2.5 && q->lo.z * e->sc[2] - z < t->h ? t->r : .6, dx, dy;      /* leaves over a low wall are all right, a trunk in it is not */
+    if (top < -.3 || q->rad > 1e14) continue;
+    dx = fmax(q->lo.x * e->sc[0] - x, x - q->hi.x * e->sc[0]); dy = fmax(q->lo.y * e->sc[1] - y, y - q->hi.y * e->sc[1]); if (dx < m && dy < m) return 1;
+  }
+  return 0;
+}
 static void grow_job(int k, int th)
 {
   Wood *w = grow[k]; double d = 45. / ldexp(1, TREELEV), la = -90 + w->iy * d, lo = -180 + w->ix * d; int i, j; (void)th;
   if (!w->used) w->n = trees_in(la, lo, d, d, &w->t), w->m = malloc((w->n + 1) * sizeof *w->m), w->mid = ecef(la + d / 2, lo + d / 2, 0);
   for (w->live = i = 0; i < w->n; i++) {                                     /* none where something has been put */
     const Tree *t = &w->t[i]; double h = ground(t->lat, t->lon, d * 111000 / M), c = cos(t->turn), s = sin(t->turn); V3 p = ecef(t->lat, t->lon, h); Enu f = enu_at(t->lat, t->lon); float *m = w->m[w->live]; V3 X, Y, o = vsub(p, w->mid);
-    for (j = 0; j < nents; j++) { const Ent *e = &ents[j]; double r = fmax(e->clear, defs[e->def].npart ? e->r + t->r : 0); V3 q; if (r <= 0 || e->hide) continue; q = vsub(vadd(fix_d(&e->fix), e->mid), p); if (vdot(q, q) < r * r) break; } if (j < nents) continue;
+    for (j = 0; j < nents; j++) { const Ent *e = &ents[j]; double r = fmax(e->clear, defs[e->def].npart ? e->r + t->r : 0); V3 q; if (r <= 0 || e->hide) continue; q = vsub(vadd(fix_d(&e->fix), e->mid), p); if (vdot(q, q) < r * r && !(e->close && vdot(q, q) >= e->clear * e->clear && !touches(e, vsub(p, fix_d(&e->fix)), t))) break; } if (j < nents) continue;
     X = vmul(vadd(vmul(f.e, c), vmul(f.n, s)), t->h); Y = vmul(vadd(vmul(f.e, -s), vmul(f.n, c)), t->h);
     m[0] = X.x; m[1] = Y.x; m[2] = f.u.x * t->h; m[3] = o.x; m[4] = X.y; m[5] = Y.y; m[6] = f.u.y * t->h; m[7] = o.y; m[8] = X.z; m[9] = Y.z; m[10] = f.u.z * t->h; m[11] = o.z; { uint32_t id = t->kind | (uint32_t)(hash2(lround(t->lat * 1e6), lround(t->lon * 1e6)) * 0xfffff) << 3; memcpy(&m[12], &id, 4); } w->live++;
   }

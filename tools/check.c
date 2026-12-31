@@ -97,7 +97,7 @@ static void bridges_over(const int *no, int nno, double *tight, double *steep, d
   int i, j, k, m; double z, t, worst = 0; *tight = *high = *raised = *steep = 0;
   for (i = 0; i < nlines; i++) {
     const Line *l = &lines[i]; double was = 0, h; int ok = 0, up, wasup = 0; for (k = 0; k < nno; k++) ok |= has(l, no[k]);
-    if (l->cls || !l->lanes || !ok || l->la1 > 38.93 || l->la0 < 36.965 || l->lo0 < -77.75 || l->lo1 > -76.38 + (l->la0 > 37.6) || (l->la1 < 37.5 && l->lo0 < -77.36)) continue;
+    if (l->cls || !l->lanes || !ok || l->under || l->la1 > 38.93 || l->la0 < 36.965 || l->lo0 < -77.75 || l->lo1 > -76.38 + (l->la0 > 37.6) || (l->la1 < 37.5 && l->lo0 < -77.36)) continue;
     for (j = 0; j + 1 < l->n; j++) {
       const double *p = l->pt + 2 * j; double e = (p[3] - p[1]) * m_per_lon(p[0]), n = (p[2] - p[0]) * m_per_lat(p[0]), len = hypot(e, n); int c = (int)(len / 5) + 1;
       for (m = 0; m < c; m++) {

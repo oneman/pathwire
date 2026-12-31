@@ -76,7 +76,7 @@ typedef struct {
   double lat1, lon0, per, scale;        /* sample i is at (i + .5) / per degrees from the north west corner */
   void *mip[16]; int mw[16], mh[16];
 } Layer;
-typedef struct { int cls, name, n, lanes, ramp, up; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does; up: it is on a bridge or a bank, see Slab */
+typedef struct { int cls, name, n, lanes, ramp, up, under; double *pt; double la0, la1, lo0, lo1; } Line;   /* pt: lat lon pairs; lanes > 0: one carriageway, running the way its traffic does; up: it is on a bridge or a bank, see Slab; under: in a tunnel, so not to be seen */
 typedef struct {                         /* a building: a footprint and a height */
   const char *name;
   int nring, n, ntri; int *ring; float *pt; unsigned short *tri;   /* east north pairs about the middle */
@@ -135,7 +135,7 @@ typedef struct {
   V3 bx, by, bz, lo, hi, mid; double rad;   /* turned axes; a box and a ball round it, in the object's axes */
 } Part;
 typedef struct {
-  char name[32], *about; Part *part; int npart, level; char *text;   /* level: stands upright whatever the slope */
+  char name[32], *about; Part *part; int *ord, npart, level; char *text;   /* ord: the parts, those that stand together next to each other; level: stands upright whatever the slope */
   char *src; int std;                    /* the lines it was made from; std: from world/standard.cfg */
   uint32_t main;                         /* the colour most of it is: what color= changes */
   double lo[3], hi[3], r;
@@ -144,7 +144,7 @@ typedef struct { char *k, *v; } KV;
 typedef struct {
   char name[48]; int def, nkv; KV *kv;   /* every fact about it lives in kv; the rest is worked out from it */
   Geo geo; Fix fix; int agl;             /* agl: alt is above the ground, not the sea */
-  double yaw, pitch, roll, sc[3], show, clear, gz; uint32_t color; int hascolor, hide;
+  double yaw, pitch, roll, sc[3], show, clear, gz; uint32_t color; int hascolor, hide, close;      /* close: trees may stand in its circle, up to its parts */
   const char *label, *text;
   char *a, *b; int link;                 /* a link joins two others */
   V3 bx, by, bz, mid; double r;          /* earth-fixed axes; middle from fix; radius */
@@ -162,7 +162,7 @@ int  ent_new(const char *def, const char *name);
 void ent_del(int i);  void ents_clear(void);
 Part *part_parse(int argc, char **argv, char *err, size_t nerr);
 Def *def_begin(const char *name, const char *about);
-void def_add(Def *d, Part *p);  void def_end(Def *d);
+void def_add(Def *d, Part *p);  void def_end(Def *d);  int def_use(Def *d, int argc, char **argv, char *err, size_t nerr);
 void board_fit(const Part *p, const Ent *e, double *w, int *cols, int *rows, const char **text);
 
 /* ---- render.c ---- */

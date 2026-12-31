@@ -50,7 +50,7 @@ void sound_hear(double dt)
       }
     }
     for (i = 0; i < nlines; i++) {                                           /* traffic: every stretch of a big road near by, by its length */
-      static const double BUSY[3] = { 1, .12, .03 }; const Line *l = &lines[i]; double m = 2500 / ky, busy; if (l->cls < 0 || l->cls > 2 || la < l->la0 - m || la > l->la1 + m || lo < l->lo0 - m * ky / kx || lo > l->lo1 + m * ky / kx) continue;
+      static const double BUSY[3] = { 1, .12, .03 }; const Line *l = &lines[i]; double m = 2500 / ky, busy; if (l->cls < 0 || l->cls > 2 || l->under || la < l->la0 - m || la > l->la1 + m || lo < l->lo0 - m * ky / kx || lo > l->lo1 + m * ky / kx) continue;
       busy = BUSY[l->cls] * (1 - .8 * lit(.3, 1, night));
       for (j = 0; j + 1 < l->n; j++) {
         double ax = (l->pt[2 * j + 1] - lo) * kx, ay = (l->pt[2 * j] - la) * ky, bx = (l->pt[2 * j + 3] - lo) * kx, by = (l->pt[2 * j + 2] - la) * ky, L = hypot(bx - ax, by - ay); int s, n = clampd(ceil(L / fmax(hypot(hypot(ax + bx, ay + by) / 2, h) * .5, 12)), 1, 64);

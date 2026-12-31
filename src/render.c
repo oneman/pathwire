@@ -247,7 +247,7 @@ static void patch_lines(Patch *p)
   int i, j, c, cap = 0, pass, cnt[CELLS * CELLS + 1], k; if (p->dla > 12) return;
   for (i = 0; i < nlines; i++) {
     const Line *l = &lines[i]; float hl, hr; line_sides(l, &hl, &hr); double s = 0, m = mg + 2 * fmaxf(hl, hr), mla = m / ky, mlo = m / kx;
-    if (px > LINE_FAR[l->cls] * 1.5 || l->la1 < p->lat0 - mla || l->la0 > la1 + mla || l->lo1 < p->lon0 - mlo || l->lo0 > lo1 + mlo) continue;
+    if (l->under || px > LINE_FAR[l->cls] * 1.5 || l->la1 < p->lat0 - mla || l->la0 > la1 + mla || l->lo1 < p->lon0 - mlo || l->lo0 > lo1 + mlo) continue;
     for (j = 0; j + 1 < l->n; j = k) {                                       /* k: the next point far enough off to show */
       for (k = j + 1; k + 1 < l->n && fabs(l->pt[2 * k] - l->pt[2 * j]) * ky < fine && fabs(l->pt[2 * k + 1] - l->pt[2 * j + 1]) * kx < fine; k++) ;
       const double *a = l->pt + 2 * j, *b = l->pt + 2 * k; double x0 = (a[1] - clon) * kx, y0 = (a[0] - clat) * ky, x1 = (b[1] - clon) * kx, y1 = (b[0] - clat) * ky, len = hypot(x1 - x0, y1 - y0); Seg *g;
@@ -437,17 +437,25 @@ static void tri3(Bag *b, V3 p, V3 q, V3 r, Tri *like)
   like->n[0] = n.x; like->n[1] = n.y; like->n[2] = n.z; tri_in(b, &a, &c, &d, 0, BIAS, like);
 }
 
-/* faces: 0 -x, 1 +x, 2 -y, 3 +y, 4 bottom, 5 top, 6 round */
-static void draw_ent(int i, int tid)
+#define RUN 64                                                               /* parts a core takes at a time: some things have thousands */
+typedef struct { int ref, from, n, at; } Run; static Run *draws, *casts; static int ndraw, cdraw, ncast, ccast;       /* ref: which entity, or which of the casters; at: where its parts go */
+static void runs(Run **r, int *n, int *c, int ref, int npart, int at)
 {
-  Ent *e = &ents[i]; const Def *d = &defs[e->def]; Bag *b = &bag[tid]; Tri like; int k, j; double dist;
-  if (e->hide || !d->npart) return;
-  dist = fmax(vlen(vadd(e->rel, e->mid)) - e->r, view.near);
-  if (e->r * view.fy / dist < .35 || !in_view(vadd(e->rel, e->mid), e->r)) return;
+  int k; if (*n + npart / RUN + 1 > *c) *r = realloc(*r, (*c = 2 * (*n + npart / RUN + 1)) * sizeof **r);
+  for (k = 0; k < npart; k += RUN) (*r)[(*n)++] = (Run){ ref, k, npart - k < RUN ? npart - k : RUN, at + k };
+}
+static V3 part_mid(const Ent *e, const Part *p) { return vadd(e->rel, vmad(vmad(vmul(e->bx, p->mid.x * e->sc[0]), e->by, p->mid.y * e->sc[1]), e->bz, p->mid.z * e->sc[2])); }
+static double part_rad(const Ent *e, const Part *p) { return p->rad * fmax(fabs(e->sc[0]), fmax(fabs(e->sc[1]), fabs(e->sc[2]))) * 1.001; }
+/* faces: 0 -x, 1 +x, 2 -y, 3 +y, 4 bottom, 5 top, 6 round */
+static void draw_run(int r, int tid)
+{
+  int i = draws[r].ref, k, j, l; Ent *e = &ents[i]; const Def *d = &defs[e->def]; Bag *b = &bag[tid]; Tri like;
   memset(&like, 0, sizeof like); like.kind = T_ENT; like.ref = i;
-  for (k = 0; k < d->npart; k++) {
-    const Part *p = &d->part[k]; Frame f = part_frame(e, p); double x = p->s[0] / 2, y = p->s[1] / 2, h = p->s[2], px = view.fy / dist; int flip = e->sc[0] * e->sc[1] * e->sc[2] < 0; (void)flip;
-    like.part = k;
+  for (l = 0; l < draws[r].n; l++) {
+    k = d->ord[draws[r].from + l];
+    const Part *p = &d->part[k]; V3 m = part_mid(e, p); double R = part_rad(e, p), px = view.fy / fmax(vlen(m) - R, view.near), x = p->s[0] / 2, y = p->s[1] / 2, h = p->s[2]; Frame f;
+    if (R * px < .35 || !in_view(m, R)) continue;
+    f = part_frame(e, p); like.part = k;
     switch (p->kind) {
     case P_BOARD: { int c, r; const char *t; double w; board_fit(p, e, &w, &c, &r, &t); x = w / 2; } /* fall through */
     case P_BOX: case P_TAPER: {
@@ -527,10 +535,22 @@ static void draw_bridge(int i, int tid)
 
 /* ------------------------------------------------------------------ shadows: is anything between here and the sun? */
 #define MAXCAST 4096
-static struct { float su[MAXCAST + 16], sv[MAXCAST + 16], st[MAXCAST + 16], r[MAXCAST + 16]; int part0[MAXCAST + 1]; } cast; static int ncaster; static V3 sun_u, sun_v;
+static struct { float su[MAXCAST + 16], sv[MAXCAST + 16], st[MAXCAST + 16], r[MAXCAST + 16]; int part0[MAXCAST + 1], run0[MAXCAST + 1]; } cast; static int ncaster; static V3 sun_u, sun_v;
 typedef struct { V3 mid; double rad; const Part *p; const Ent *e; V3 o, x, y, z, d; } CastPart;   /* a ball round a part, its axes over their length squared, and the way to the sun in them */
 typedef struct { V3 x, y, z, d; } CastEnt; static CastEnt cent[MAXCAST];      /* the same for a whole thing */
-static CastPart *cpart; static float *pball[4]; static int ncpart, ccpart; static V3 sunj;           /* sunj: somewhere on the sun's face, this frame */
+static CastPart *cpart; static float *pball[4], *rball[4]; static int ncpart, ccpart; static V3 sunj;           /* sunj: somewhere on the sun's face, this frame */
+
+static void cast_run(int r, int tid)                                         /* the balls round some of a thing's parts, and one round them all */
+{
+  const Run *w = &casts[r]; const Ent *e = &ents[w->ref]; const Part *part = defs[e->def].part, *p; const int *o = defs[e->def].ord + w->from; V3 c = v3(0, 0, 0); double R = 0; int k; (void)tid;
+  for (k = 0; k < w->n; k++) {
+    Frame f = part_frame(e, p = part + o[k]); int at = w->at + k; CastPart *g = &cpart[at]; g->mid = part_mid(e, p); g->rad = part_rad(e, p); g->p = p; g->e = e; g->o = f.o;
+    pball[0][at] = vdot(g->mid, sun_u); pball[1][at] = vdot(g->mid, sun_v); pball[2][at] = vdot(g->mid, view.sun); pball[3][at] = g->rad; c = vmad(c, g->mid, 1. / w->n);
+    g->x = vmul(f.x, 1 / vdot(f.x, f.x)); g->y = vmul(f.y, 1 / vdot(f.y, f.y)); g->z = vmul(f.z, 1 / vdot(f.z, f.z)); g->d = v3(vdot(sunj, g->x), vdot(sunj, g->y), vdot(sunj, g->z));
+  }
+  for (k = 0; k < w->n; k++) R = fmax(R, vlen(vsub(cpart[w->at + k].mid, c)) + cpart[w->at + k].rad);
+  rball[0][r] = vdot(c, sun_u); rball[1][r] = vdot(c, sun_v); rball[2][r] = vdot(c, view.sun); rball[3][r] = R;
+}
 
 static int hit_poly2(const void *pt, int fl, const int *ring, int nring, double ax, double ay, double bx, double by)
 {
@@ -627,10 +647,12 @@ static int reach(const Node *q, V3 o, V3 inv, double r)
 }
 /* what could shade the next few dozen pixels, all within r of p, sorted out once for them all */
 #define MAXNB 512
-typedef struct { V3 p; double r; int mark, last, nb, bid[MAXNB]; float bu[MAXNB], bv[MAXNB], du[MAXNB], dv[MAXNB], il[MAXNB], br[MAXNB];
+typedef struct { V3 p; double r; int tid, mark, last, nb, bid[MAXNB]; float bu[MAXNB], bv[MAXNB], du[MAXNB], dv[MAXNB], il[MAXNB], br[MAXNB];
   int ns, sid[MAXNB], slast, self; float scu[MAXNB], scv[MAXNB], sct[MAXNB], sr[MAXNB];
   int ng, gid[MAXCAST], g0[MAXCAST + 1], n, id[MAXCAST]; float box[6][MAXCAST + 16]; } Near;   /* things, and for each the parts that matter with their boxes in its axes */
-static Near near_[MAXT];
+#define KEEP 4                                                               /* the last few places are kept: from a row of columns the eye goes back and forth to the wall behind */
+static Near near_[MAXT][KEEP]; static int turn[MAXT];
+static Near *near_fresh(int tid) { int k; for (k = 0; k < KEEP; k++) near_[tid][k].r = 0; near_[tid][0].tid = tid; return near_[tid]; }
 static void near_set(Near *q, V3 p, double r)
 {
   float su = vdot(p, sun_u), sv = vdot(p, sun_v), st = vdot(p, view.sun), R = r; int c, k, n = 0;
@@ -665,7 +687,11 @@ static void near_set(Near *q, V3 p, double r)
     unsigned char ok[16]; int m = ncaster - c < 16 ? ncaster - c : 16, any = 0;
     for (k = 0; k < 16; k++) { float a = cast.su[c + k] - su, b = cast.sv[c + k] - sv, h = cast.st[c + k] - st + R, w = cast.r[c + k], e = w * 1.02f + h * .006f + R; ok[k] = (a * a + b * b <= e * e) & (h + w >= 0); any |= ok[k]; }
     if (any) for (k = 0; k < m; k++) if (ok[k]) {
-      int j, l, was = n, end = cast.part0[c + k + 1]; for (j = cast.part0[c + k]; j < end; j += 16) {      /* then the balls round its parts, the same way */
+      int j, l, was = n, end = cast.part0[c + k + 1], run = cast.run0[c + k]; for (j = cast.part0[c + k]; j < end; j += 16) {      /* then the balls round its parts, the same way */
+        if (!((j - cast.part0[c + k]) % RUN)) {                              /* first the ball round this run of them */
+          float a = rball[0][run] - su, b = rball[1][run] - sv, h = rball[2][run] - st + R, w = rball[3][run++], e = w * 1.03f + (h > 0 ? h : 0) * .006f + R;
+          if (a * a + b * b > e * e || h + w < 0) { j += RUN - 16; continue; }
+        }
         const float *U = pball[0] + j, *V = pball[1] + j, *T = pball[2] + j, *B = pball[3] + j; unsigned char in[16]; int some = 0;
         for (l = 0; l < 16; l++) { float a = U[l] - su, b = V[l] - sv, h = T[l] - st + R, e = B[l] * 1.02f + (h > 0 ? h : 0) * .006f + R; in[l] = (a * a + b * b <= e * e) & (h + B[l] >= 0); some |= in[l]; }
         if (some) for (l = 0; l < 16 && j + l < end && n < MAXCAST; l++) if (in[l]) {
@@ -838,6 +864,7 @@ static Col part_color(const Ent *e, const Part *p, const Tri *t, V3 q, V3 real, 
   double kx = e->sc[0], ky = e->sc[1], kz = e->sc[2], a, b; int f = t->face;
   if (p->kind == P_BOARD) {
     int cols, rows, z = p->axis == 'z'; const char *s; double w, h = z ? p->s[1] : p->s[2]; board_fit(p, e, &w, &cols, &rows, &s);
+    if (p->mat == M_MARBLE && ((z ? f != 5 : f != 2 && f != 3) || fmin((w / 2 - fabs(q.x)) / (p->narrow ? p->narrow : 1), h / 2 - fabs(z ? q.y : q.z - h / 2)) < h * .036)) return c;      /* nor round what is cut in stone */
     if (p->mat == M_PAPER && fmin(w / 2 - fabs(q.x), h / 2 - fabs(z ? q.y : q.z - h / 2)) < h * .036) return z && f == 5 ? c : cmul(c, .7f);     /* no frame round a sheet of paper */
     if (z ? f == 5 : f == 2 || f == 3) { double m = p->narrow ? p->narrow : 1; return text_on(s, cols, rows, (f == 3 ? w / 2 - q.x : q.x + w / 2) / m, z ? h / 2 - q.y : h - q.z, w / m, h, col(p->ink), c); }
     return cmul(c, .7f);
@@ -1023,8 +1050,10 @@ static Col shade_at(uint32_t id, double sx, double sy, Near *nr)
       else {
         float sp = 0; V3 hv; if (nl <= 0 || L->sun[0] <= 0) lit = 0;
         else if (lit > 0 && VAR(V_SHADOW) && fp < 60) {
-          V3 q = vsub(P, nr->p); nr->self = t->kind == T_SLAB ? t->ref : -1; if (vdot(q, q) > nr->r * nr->r * .81 || nr->r > fp * 60) near_set(nr, vmad(P, view.r, 18 * fp), 24 * fp);
-          if (shaded(vmad(P, n, fp * .35 + (t->kind == T_SLAB ? .02 : 1e-6)), sunj, fp, nr)) { lit = 0; nr->mark |= 1; }
+          Near *w = nr; for (; w < nr + KEEP; w++) { V3 q = vsub(P, w->p); if (vdot(q, q) <= w->r * w->r * .81 && w->r <= fp * 60) break; }
+          if (w == nr + KEEP) near_set(w = nr + (turn[nr->tid]++ & (KEEP - 1)), vmad(P, view.r, 18 * fp), 24 * fp);
+          w->self = t->kind == T_SLAB ? t->ref : -1;
+          if (shaded(vmad(P, n, fp * .35 + (t->kind == T_SLAB ? .02 : 1e-6)), sunj, fp, w)) { lit = 0; nr->mark |= 1; }
           if (fp < .5) nr->mark |= 2;
         }
         nl = fmax(nl, 0) * lit;
@@ -1060,7 +1089,7 @@ static void star_row(int y, int tid) { int x; (void)tid; for (x = 0; x < bw; x++
 
 static void shade_row(int y, int tid)                                        /* every pixel, added to what is there */
 {
-  float *o = acc + (size_t)y * bw * 3; int x, st = stars(); Near *nr = &near_[tid]; nr->r = 0; rate = 1;
+  float *o = acc + (size_t)y * bw * 3; int x, st = stars(); Near *nr = near_fresh(tid); rate = 1;
   for (x = 0; x < bw; x++, o += 3) { Col c = shade(x, y, nr); if (st && ib[(size_t)y * bw + x] == 0xffffffffu) starlight(x, y, &c.r); if (samples) { o[0] += c.r; o[1] += c.g; o[2] += c.b; } else { o[0] = c.r; o[1] = c.g; o[2] = c.b; } }
 }
 
@@ -1070,7 +1099,7 @@ static void shade_row(int y, int tid)                                        /* 
 static int step = 1, soft;
 static void coarse_row(int j, int tid)
 {
-  int y = j * step < bh ? j * step : bh - 1, i, n = (bw - 2 + step) / step; Near *nr = &near_[tid]; nr->r = 0; rate = step * .8f;
+  int y = j * step < bh ? j * step : bh - 1, i, n = (bw - 2 + step) / step; Near *nr = near_fresh(tid); rate = step * .8f;
   for (i = 0; i <= n; i++) { int x = i * step < bw ? i * step : bw - 1; Col c = shade(x, y, nr); float *o = acc + ((size_t)y * bw + x) * 3; o[0] = c.r; o[1] = c.g; o[2] = c.b; mk[(size_t)y * bw + x] = nr->mark; }
 }
 static uint32_t surface(size_t at_)                                          /* the same number for pixels that may be mixed, 0 for never */
@@ -1106,7 +1135,7 @@ static Col single(int x, int y, Near *nr)
 }
 static void between(int j, int tid)
 {
-  int y0 = j * step, y1 = y0 + step < bh ? y0 + step : bh - 1, i, k, x, y, n = (bw - 2 + step) / step; Near *nr = &near_[tid]; nr->r = 0; rate = 1;
+  int y0 = j * step, y1 = y0 + step < bh ? y0 + step : bh - 1, i, k, x, y, n = (bw - 2 + step) / step; Near *nr = near_fresh(tid); rate = 1;
   for (i = 0; i < n; i++) {
     int x0 = i * step, x1 = x0 + step < bw ? x0 + step : bw - 1; size_t c[4] = { (size_t)y0 * bw + x0, (size_t)y0 * bw + x1, (size_t)y1 * bw + x0, (size_t)y1 * bw + x1 };
     uint32_t s[4], id0 = ib[c[0]]; float z[4]; const float *q[4]; int same = 1, fine, xe = x1 == bw - 1 ? x1 : x1 - 1, ye = y1 == bh - 1 ? y1 : y1 - 1;
@@ -1156,14 +1185,16 @@ static void scene(int w, int h, double ms)
   r = sqrt(halton(samples + 1, 5)) * .00465; a = 2 * PI * halton(samples + 1, 7); sunj = samples || VAR(V_AA) > 1 ? vnorm(vmad(vmad(view.sun, sun_u, r * cos(a)), sun_v, r * sin(a))) : view.sun;
 
   for (i = 0; i < nents; i++) ents[i].rel = fix_sub(&ents[i].fix, &view.eye);
-  for (i = ncaster = ncpart = 0; i < nents && ncaster < MAXCAST; i++) {
+  for (i = ncaster = ncpart = ncast = 0; i < nents && ncaster < MAXCAST; i++) {
     const Ent *e = &ents[i]; const Def *q = &defs[e->def]; V3 c = vadd(e->rel, e->mid);
-    if (e->hide || !q->npart || e->r * view.fy / fmax(vlen(c) - e->r, 1e-9) < .5) continue;
-    cast.su[ncaster] = vdot(c, sun_u); cast.sv[ncaster] = vdot(c, sun_v); cast.st[ncaster] = vdot(c, view.sun); cast.r[ncaster] = e->r; cast.part0[ncaster] = ncpart;
+    if (e->hide || !q->npart || !q->ord || e->r * view.fy / fmax(vlen(c) - e->r, 1e-9) < .5) continue;
+    cast.su[ncaster] = vdot(c, sun_u); cast.sv[ncaster] = vdot(c, sun_v); cast.st[ncaster] = vdot(c, view.sun); cast.r[ncaster] = e->r; cast.part0[ncaster] = ncpart; cast.run0[ncaster] = ncast;
     { CastEnt *t = &cent[ncaster++]; t->x = vmul(e->bx, 1 / e->sc[0]); t->y = vmul(e->by, 1 / e->sc[1]); t->z = vmul(e->bz, 1 / e->sc[2]); t->d = v3(vdot(sunj, t->x), vdot(sunj, t->y), vdot(sunj, t->z)); }
     if (ncpart + q->npart > ccpart) { cpart = realloc(cpart, (ccpart = 2 * (ncpart + q->npart)) * sizeof *cpart); for (k = 0; k < 4; k++) pball[k] = realloc(pball[k], (ccpart + 16) * sizeof(float)); }
-    for (k = 0; k < q->npart; k++) { Frame f = part_frame(e, &q->part[k]); CastPart *g = &cpart[ncpart++]; V3 m = q->part[k].mid; g->mid = vadd(e->rel, vmad(vmad(vmul(e->bx, m.x * e->sc[0]), e->by, m.y * e->sc[1]), e->bz, m.z * e->sc[2])); g->rad = q->part[k].rad * fmax(fabs(e->sc[0]), fmax(fabs(e->sc[1]), fabs(e->sc[2]))) * 1.001; pball[0][ncpart - 1] = vdot(g->mid, sun_u); pball[1][ncpart - 1] = vdot(g->mid, sun_v); pball[2][ncpart - 1] = vdot(g->mid, view.sun); pball[3][ncpart - 1] = g->rad; g->p = &q->part[k]; g->e = e; g->o = f.o; g->x = vmul(f.x, 1 / vdot(f.x, f.x)); g->y = vmul(f.y, 1 / vdot(f.y, f.y)); g->z = vmul(f.z, 1 / vdot(f.z, f.z)); g->d = v3(vdot(sunj, g->x), vdot(sunj, g->y), vdot(sunj, g->z)); }
+    runs(&casts, &ncast, &ccast, i, q->npart, ncpart); ncpart += q->npart;
   }
+  { static int had; if (ncast > had) { had = 2 * ncast; for (k = 0; k < 4; k++) rball[k] = realloc(rball[k], (had + 16) * sizeof(float)); } }
+  parallel(ncast, cast_run); cast.run0[ncaster] = ncast;
   cast.part0[ncaster] = ncpart;
   { static V3 was; static double rel = -1; V3 m = vsub(view.sun, was); if (vdot(m, m) > 1e-7 || rel != VAR(V_RELIEF)) { was = view.sun; rel = VAR(V_RELIEF); sungen++; } }
   build_all = ms < 0; patch_trim(); nshow = ntodo = nwant = 0;
@@ -1179,7 +1210,12 @@ static void scene(int w, int h, double ms)
     parallel(ntodo, light_job); if (k < nshow) render_pending++;
   }
   for (i = 0; i < nthreads; i++) { bag[i].n = 0; memset(bag[i].nbin, 0, sizeof bag[i].nbin); }
-  parallel(nshow, draw_patch); parallel(nents, draw_ent); if (VAR(V_BLOCKS)) parallel((nblocks + BLOCKJOB - 1) / BLOCKJOB, draw_blocks); if (VAR(V_ROADS)) parallel(nbridges, draw_bridge);
+  parallel(nshow, draw_patch);
+  for (i = ndraw = 0; i < nents; i++) {
+    const Ent *e = &ents[i]; V3 c = vadd(e->rel, e->mid); if (e->hide || !defs[e->def].npart || !defs[e->def].ord || e->r * view.fy / fmax(vlen(c) - e->r, view.near) < .35 || !in_view(c, e->r)) continue;
+    runs(&draws, &ndraw, &cdraw, i, defs[e->def].npart, 0);
+  }
+  parallel(ndraw, draw_run); if (VAR(V_BLOCKS)) parallel((nblocks + BLOCKJOB - 1) / BLOCKJOB, draw_blocks); if (VAR(V_ROADS)) parallel(nbridges, draw_bridge);
   parallel((h + BAND - 1) / BAND, raster_band);
   view_jit(-1);
   for (render_tris = 0, i = 0; i < nthreads; i++) render_tris += bag[i].n;
