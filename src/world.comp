@@ -357,7 +357,7 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   fp = s.fp * (.6 + .4 / max(-dot(d, s.up), .15)); s.alt = 0.;
   wt = p.wet < 2. ? p.wet : sample_(p.wl, la, lo, fp, false); vec3 east = normalize(vec3(-s.up.y, s.up.x, 1e-9)), north = cross(s.up, east);
   if (p.roof != 0 && p.wet > 1. && wt > .5 && fp < 40. && dot(s.p, s.p) < 2.5e9) {      // where a wood by the shore comes down over the water it is still wood
-    float z = dot(s.p, F.eyen); if (F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true) > 2.5 + p.my / float(M) * .03) wt = 0.;
+    float z = dot(s.p, F.up); if (F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true) > 2.5 + p.my / float(M) * .03) wt = 0.;
   }
   float sw_ = 0., sd = plain || p.sl[0] < 0 || fp > 60. ? -40. : surf_d(p.sl, la, lo, fp, sw_); if (sw_ <= 0. || F.swell <= 0.) sd = -40.;
   if (wt > .5 && sd > -39. && sd < 1400.) { sea_near(s, p.sl, max(sd, .01), sw_, la, lo, IX, IY, fp, p.my / float(p.dla), float(p.mx / p.dlo), d, east, north); return; }
@@ -374,8 +374,8 @@ void ground(inout Surf s, Hit h, vec3 d, bool plain) {
   s.alb = lin(COVER[clamp(cls, 0, 11)]);
   if (p.roof != 0 && fp < 40.) {                                    // the side of a wood is wood, whatever the map says of the ground it stands on
     ivec2 c = cell.x >= 0 ? cell : ivec2(clamp(uv * float(M), vec2(0), vec2(float(M) - 1.))); int v = c.y * (M + 1) + c.x; vec3 q0 = vert(p.verts, v); gn = normalize(cross(vert(p.verts, v + 1) - q0, vert(p.verts, v + M + 1) - q0)); if (dot(gn, s.up) < 0.) gn = -gn;
-    {                                                               // so is all that stands clear of the ground
-      float z = dot(s.p, F.eyen), off_ = F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true);
+    {                                                               // so is all that stands clear of the ground. F.up and not F.eyen, which leans 1.6 mm in a metre from it
+      float z = dot(s.p, F.up), off_ = F.eyealt + z + (dot(s.p, s.p) - z * z) / (2. * 6371000.) - F.relief * sample_(p.hl, la, lo, p.my / float(M), true);
       bool high = dot(s.p, s.p) < 2.5e9 && off_ > 2.5 + p.my / float(M) * .03; if (high) over_ = clamp((9. - fp) / 4., 0., 1.);      // trees hide the road under them, until you are too high to tell
       floor_ = p.my / float(M) < 60. && dot(s.p, s.p) < 2.5e9 && off_ < 1.5 && dot(gn, s.n) > .97;      // a clearing
       if (cls != 1 && (high || dot(gn, s.n) < .9)) { cls = 1; s.alb = lin(COVER[1]); }
