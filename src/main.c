@@ -80,7 +80,7 @@ static void let_go(void) { int k; char b[8]; boost = 0; for (k = 0; k < 256; k++
 
 /* what comes straight from the devices: the keys that move you, how far the mouse went while a drag turns you (so the edge
    of the screen does not stop it), and a gamepad. See hid.c */
-static int  raw_wants(int c) { char b[8]; return !con_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
+static int  raw_wants(int c) { char b[8]; return !con_open && !chat_open && (c == 42 || c == 54 || cmd_holds(key_name(c, b))); }
 static void raw_key(int c, int dn) { char b[8]; if (c == 42 || c == 54) { boost = dn; return; } if (down[c] == dn) return; down[c] = dn; cmd_key(key_name(c, b), dn); }
 static void look(double dx, double dy) { double k = .14 * VAR(V_MOUSE); cmdf("orbit %g %g", dx * k, VAR(V_INVERT) ? dy * k : -dy * k); }      /* right is right and up is up */
 static void raw_move(int dx, int dy) { if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); look(dx, dy); }
@@ -90,7 +90,7 @@ static void raw(void) { if (focus && VAR(V_HIDRAW)) { hid_focus(1); hid_poll(); 
 /* what is written over the picture changes by itself: the clock each second, and the mouse's cross, gone soon after it rests */
 static int pointing(void) { return VAR(V_POINTER) && !(drag && dragged) && now() - seen_at < 1.5; }
 static void tick(void) { static int sec, was; int s = run_secs(), p = pointing(); if ((s != sec && VAR(V_HUD)) || p != was) dirty |= 2; sec = s; was = p; }
-static void writing(uint32_t *o, int n) { if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); if (pointing()) pointer_draw(o, win_w, win_h); }
+static void writing(uint32_t *o, int n) { if (VAR(V_HUD)) hud_draw(o, win_w, win_h, n); if (con_open) con_draw(o, win_w, win_h); if (chat_open) chat_draw(o, win_w, win_h); if (pointing()) pointer_draw(o, win_w, win_h); }
 static void rest(int ms) { struct pollfd fd[17] = { { xcb_get_file_descriptor(xc), POLLIN, 0 } }; poll(fd, 1 + hid_fds(fd + 1, 16), ms); }      /* until something happens */
 
 static void event(xcb_generic_event_t *ev)
@@ -103,13 +103,14 @@ static void event(xcb_generic_event_t *ev)
   case XCB_CLIENT_MESSAGE: if (((xcb_client_message_event_t *)ev)->data.data32[0] == wm_delete) quit = 1; break;
   case XCB_FOCUS_IN: focus = 1; break;
   case XCB_FOCUS_OUT: focus = 0; hid_focus(0); let_go(); break;
-  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0 || (focus && hid_took(c) && !con_open)) break;
+  case XCB_KEY_PRESS: { xcb_key_press_event_t *k = (void *)ev; int c = k->detail - 8, sh = !!(k->state & XCB_MOD_MASK_SHIFT), ct = !!(k->state & XCB_MOD_MASK_CONTROL); if (c < 0 || (focus && hid_took(c) && !con_open && !chat_open)) break;
     if (c == 42 || c == 54) boost = 1;
+    if (chat_open && !(ct && (c == 16 || c == 31))) { chat_key(c, sh, ct); break; }
     if (c == 41) { con_open = !con_open; let_go(); dirty |= 2; break; }        /* the key under escape */
     if (con_open) { if (c == 1) { con_open = 0; dirty |= 2; } else con_key(c, sh, ct); break; }
     if (ct && c == 16) { quit = 1; break; }
     if (ct && c == 31) { cmd(runs_recording() ? "savepoint" : "save"); break; }
-    down[c] = 1; cmd_key(key_name(c, b), 1); break; }
+    down[c] = 1; cmd_key(key_name(c, b), 1); if (chat_open) let_go(); break; }
   case XCB_KEY_RELEASE: { int c = ((xcb_key_release_event_t *)ev)->detail - 8; if (c < 0 || (focus && hid_took(c))) break; if (c == 42 || c == 54) boost = 0; if (c >= 0 && down[c]) { down[c] = 0; cmd_key(key_name(c, b), 0); } break; }
   case XCB_BUTTON_PRESS: { xcb_button_press_event_t *p = (void *)ev; mouse_x = p->event_x; mouse_y = p->event_y;
     if (p->detail == 4 || p->detail == 5) { if (con_open) con_page(p->detail == 4 ? 3 : -3); else cmdf("zoom %g %g %g", p->detail == 4 ? 1.25 : 1 / 1.25, mouse_x, mouse_y); break; }

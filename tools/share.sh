@@ -28,8 +28,8 @@ for try in 1 2 3 4; do
   git read-tree "$at" && while read -r f; do git update-index --add --cacheinfo "100644,$(git hash-object -w -- "$f"),$f"; done <"$t/new"
   tr '\n' '\0' <"$t/new" | xargs -0 awk '
     FNR == 1 { s += l; l = 0; w = FILENAME; sub(/.*world\//, "", w); sub(/\.runs\/.*/, "", w); if (!(w in had)) { had[w]; in_ = in_ (in_ ? " and " : "") w } }
-    /^[0-9.]+ / { l = $1; if ($2 == "savepoint" && NF > 2) { name = $0; sub(/^[^ ]+ savepoint /, "", name); gsub(/"/, "", name) } else if ($2 !~ /^(eye|sun|savepoint)$/) c++ }
-    END { s += l; printf "%s in %s, %d change%s%s\n", s < 60 ? int(s) " s" : int(s / 60) " min", in_, c, c == 1 ? "" : "s", name ? ": " name : "" }' >"$t/msg"
+    /^[0-9.]+ / { l = $1; if ($2 == "savepoint" && NF > 2) { name = $0; sub(/^[^ ]+ savepoint /, "", name); gsub(/"/, "", name) } else if ($2 == "said") m += $3 == "claude"; else if ($2 !~ /^(eye|sun|savepoint)$/) c++ }
+    END { s += l; printf "%s in %s, %d change%s%s%s\n", s < 60 ? int(s) " s" : int(s / 60) " min", in_, c, c == 1 ? "" : "s", m ? ", " m " for Claude" : "", name ? ": " name : "" }' >"$t/msg"
   { printf 'Played '; cat "$t/msg"; } >"$t/commit"
   commit=$(git commit-tree "$(git write-tree)" -p "$at" -F "$t/commit" 2>"$t/err") || say "safe here, but git would not commit it: $(why)" 1
   timeout 90 git push -q --no-verify "$remote" "$commit:refs/heads/$branch" 2>"$t/err" && say "$([ "$n" = 1 ] && echo "this run is" || echo "$n runs are") on GitHub now ($(git rev-parse --short "$commit")): $(cat "$t/msg")"

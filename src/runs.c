@@ -2,7 +2,8 @@
  *
  * Beside world/NAME.cfg is world/NAME.runs/, with a file for each run, named by the second it began (UTC). Like a Quake
  * demo it holds what became of things, not which keys were pressed: each line is a time in seconds and a command. "eye" is
- * where the player was, and add, set, del and def are what they did. Loading a world does all of that after its file, so
+ * where the player was, add, set, del and def are what they did, and "said" is what they typed in the chatbox (chat.c), which
+ * does nothing by itself. Loading a world does all of that after its file, so
  * it is as they left it and you start where they stopped: that is a savepoint. Playing a run does it at the speed it happened.
  *
  * Only the origin player is recorded, in the one clone where they have said "origin on". A run is NAME.part while it goes
@@ -91,7 +92,7 @@ static int run_read(const char *dir, const char *id, const char *ext, Run *r)
   return 1;
 }
 static void run_free(Run *r) { int i; for (i = 0; i < r->ndid; i++) free(r->did[i].s); free(r->did); free(r->eye); free(r->name); memset(r, 0, sizeof *r); }
-static int changes(const Run *r) { int i, n = 0; for (i = 0; i < r->ndid; i++) n += strncmp(r->did[i].s, "sun ", 4) != 0; return n; }
+static int changes(const Run *r) { int i, n = 0; for (i = 0; i < r->ndid; i++) n += strncmp(r->did[i].s, "sun ", 4) && strncmp(r->did[i].s, "said ", 5); return n; }
 
 /* ------------------------------------------------------------------ doing what was done */
 static struct { char from[48], to[48]; } *as; static int nas, lost;           /* what has another name now, in this run */
@@ -100,6 +101,7 @@ static void redo(const char *s)                                              /* 
 {
   char verb[16], kind[48], name[48]; const char *r = word(s, verb, sizeof verb); int i, add = !strcmp(verb, "add"); char *t; size_t n; FILE *f;
   if (!strcmp(verb, "def")) { cmd_text(s); return; }
+  if (!strcmp(verb, "said")) { char to[16], t[1000]; word(word(r, to, sizeof to), t, sizeof t); if (play.on) con_print("\"%s\"", t); return; }
   if (!add && strcmp(verb, "set") && strcmp(verb, "del")) { if (!strcmp(verb, "sun") || !strcmp(verb, "clear")) cmd(s); return; }     /* and nothing else is ever in there */
   if (add) { r = word(r, kind, sizeof kind); if (def_find(kind) < 0) { lost++; return; } }
   r = word(r, name, sizeof name);
@@ -268,6 +270,14 @@ static void begin(Base *b)
   if (!(rec.f = fopen(p, "wbe"))) { con_print("this run is not being recorded: %s: %s", p, strerror(errno)); rec.refused = 1; return; }
   fprintf(rec.f, "// where the origin player went in %s and what they did there: seconds, and a command. See src/runs.c\n", keep_name());
   rec.version = ents_version - 1; look(); keep_moved();
+}
+
+int runs_said(const char *to, const char *text, const char *at, const char *card)
+{
+  if (!rec.f || play.on) return 0;
+  look(); fprintf(rec.f, "%.3f said %s ", rec.t, to); word_write(rec.f, text); fputc(' ', rec.f); word_write(rec.f, at); fputc(' ', rec.f); word_write(rec.f, card); fputc('\n', rec.f);
+  fflush(rec.f); fdatasync(fileno(rec.f)); rec.wrote = rec.t;
+  return !runs_want;
 }
 
 /* ------------------------------------------------------------------ git */

@@ -110,7 +110,7 @@ void view_set(int w, int h)
     v->f = vnorm(vmul(off, -1)); v->r = vnorm(vcross(v->f, e.u)); v->u = vcross(v->r, v->f);
   }
   v->w = w; v->h = h; v->fy = v->fx = h / 2. / tan(VAR(V_FOV) * RAD / 2); v->cx = w / 2.; v->cy = h / 2.;
-  v->near = clampd(fmin(cam.walk ? 1 : cam.dist, fmax(v->eyealt - v->ground, 1e-4)) * .05, 1e-6, 1e5);
+  v->near = clampd(fmin(cam.walk ? 1 : cam.dist, fmax(v->eyealt - v->ground, 1e-4)) * .05, 1e-6, 1e5); v->near = chat_near(v->near);
   if (sun_fixed) { double se = sin(sun_el * RAD), ce = cos(sun_el * RAD); v->sun = vadd(vmul(e.u, se), vadd(vmul(e.n, ce * cos(sun_az * RAD)), vmul(e.e, ce * sin(sun_az * RAD)))); }
   else v->sun = sun_dir(world_time);
   v->sunel = asin(clampd(vdot(v->sun, e.u), -1, 1)) / RAD; v->sunaz = atan2(vdot(v->sun, e.e), vdot(v->sun, e.n)) / RAD; if (v->sunaz < 0) v->sunaz += 360;
