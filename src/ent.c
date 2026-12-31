@@ -155,17 +155,56 @@ Def *def_begin(const char *name, const char *about)
   int i = def_find(name); Def *d;
   if (i < 0) { defs = realloc(defs, (ndefs + 1) * sizeof *defs); i = ndefs++; memset(&defs[i], 0, sizeof *defs); }
   d = &defs[i];
-  free(d->about); free(d->part); free(d->src); d->part = NULL; d->npart = 0; d->level = 0; d->src = NULL;
+  free(d->about); free(d->part); free(d->ord); free(d->src); d->part = NULL; d->ord = NULL; d->npart = 0; d->level = 0; d->src = NULL;
   snprintf(d->name, sizeof d->name, "%s", name); d->about = strdup(about ? about : "");
   return d;
 }
 void def_add(Def *d, Part *p) { d->part = realloc(d->part, (d->npart + 1) * sizeof *d->part); d->part[d->npart++] = *p; free(p); }
+static V3 yawed(V3 a, double c, double s) { return v3(a.x * c - a.y * s, a.x * s + a.y * c, a.z); }
+int def_use(Def *d, int argc, char **argv, char *err, size_t nerr)          /* the shapes of another definition, stood where this one wants them */
+{
+  double at[3], yaw = 0, c, s; mpq_t q; const char *e; int i, k, n = 0, j = argc > 1 ? def_find(argv[1]) : -1; Part *p;
+  if (argc < 2) { snprintf(err, nerr, "use NAME X Y Z [yaw=]"); return 0; }
+  if (j < 0) { snprintf(err, nerr, "nothing is called %s to use here", argv[1]); return 0; }
+  if (j >= d - defs) { snprintf(err, nerr, "%s has to be there before what uses it", argv[1]); return 0; }     /* or a saved world could not be read back */
+  mpq_init(q);
+  for (i = 2; i < argc; i++) {
+    if (!strncmp(argv[i], "yaw=", 4)) yaw = atof(argv[i] + 4);
+    else if (n < 3 && len_parse(argv[i], &e, q) && !*e) at[n++] = mpq_get_d(q);
+    else break;
+  }
+  mpq_clear(q); if (i < argc || n != 3) { snprintf(err, nerr, "use NAME X Y Z [yaw=]"); return 0; }
+  c = cos(yaw * RAD); s = sin(yaw * RAD); d->part = realloc(d->part, (d->npart + defs[j].npart) * sizeof *d->part);
+  for (k = 0; k < defs[j].npart; k++) {                                      /* outlines and words are shared: a part never lets go of its own */
+    V3 m; p = &d->part[d->npart++]; *p = defs[j].part[k]; m = yawed(v3(p->p[0], p->p[1], p->p[2]), c, s);
+    p->p[0] = at[0] + m.x; p->p[1] = at[1] + m.y; p->p[2] = at[2] + m.z; p->yaw += yaw; p->bx = yawed(p->bx, c, s); p->by = yawed(p->by, c, s); p->bz = yawed(p->bz, c, s);
+  }
+  return 1;
+}
+static void near_together(const Part *p, int *o, int n)                      /* in halves, across the longest way, down to 16 */
+{
+  V3 lo = v3(1e30, 1e30, 1e30), hi = v3(-1e30, -1e30, -1e30), s; int i, j, a, l = 0, r = n - 1, k = n <= 128 ? (n + 16) / 32 * 16 : (n + 64) / 128 * 64;
+  if (n <= 16) return;
+  if (k < 16) k = 16;
+  for (i = 0; i < n; i++) { V3 m = p[o[i]].mid; lo = v3(fmin(lo.x, m.x), fmin(lo.y, m.y), fmin(lo.z, m.z)); hi = v3(fmax(hi.x, m.x), fmax(hi.y, m.y), fmax(hi.z, m.z)); }
+  s = vsub(hi, lo); a = s.x >= s.y && s.x >= s.z ? 0 : s.y >= s.z ? 1 : 2;
+#define KEY(i) ((&p[o[i]].mid.x)[a])
+  while (l < r) {                                                            /* the k lowest to the front */
+    double q = KEY((l + r) / 2); i = l; j = r;
+    while (i <= j) { while (KEY(i) < q) i++; while (KEY(j) > q) j--; if (i <= j) { int t = o[i]; o[i++] = o[j]; o[j--] = t; } }
+    if (k <= j) r = j; else if (k >= i) l = i; else break;
+  }
+#undef KEY
+  near_together(p, o, k); near_together(p, o + k, n - k);
+}
 void def_end(Def *d)
 {
   int i, j, n, best = 0; V3 a, b;
   for (i = 0; i < d->npart; i++) { Part *p = &d->part[i]; part_box(p, NULL, &a, &b); p->mid = vmul(vadd(a, b), .5); p->rad = vlen(vsub(b, a)) / 2; n = p->kind == P_BOARD && !(p->s[0] > 0);
     if (n) { p->rad = 1e15; p->lo = v3(-1e15, -1e15, -1e15); p->hi = v3(1e15, 1e15, 1e15); } else { V3 m = v3(1e-6, 1e-6, 1e-6); p->lo = vsub(a, m); p->hi = vadd(b, m); } }     /* a board that fits its text may be any width */
-  for (i = 0; i < d->npart; i++) { for (n = j = 0; j < d->npart; j++) n += d->part[j].color == d->part[i].color; if (d->part[i].mat != M_RUBBER && d->part[i].mat != M_GLASS && n > best) { best = n; d->main = d->part[i].color; } }
+  for (i = 0; i < d->npart; i++) { if (i && d->part[i].color == d->part[i - 1].color && d->part[i].mat == d->part[i - 1].mat) continue; for (n = j = 0; j < d->npart; j++) n += d->part[j].color == d->part[i].color; if (d->part[i].mat != M_RUBBER && d->part[i].mat != M_GLASS && n > best) { best = n; d->main = d->part[i].color; } }
+  d->ord = realloc(d->ord, (d->npart + 1) * sizeof *d->ord); for (i = 0; i < d->npart; i++) d->ord[i] = i;
+  near_together(d->part, d->ord, d->npart);
   def_box(d, NULL, d->lo, d->hi); d->r = sqrt(pow(d->hi[0] - d->lo[0], 2) + pow(d->hi[1] - d->lo[1], 2) + pow(d->hi[2] - d->lo[2], 2)) / 2; ents_version++;
 }
 
@@ -217,7 +256,7 @@ static void work_out(Ent *e)
   if (!(s = ent_get(e, "lat")) || mpf_set_str(e->geo.lat, s, 10)) mpf_set_ui(e->geo.lat, 0);
   if (!(s = ent_get(e, "lon")) || mpf_set_str(e->geo.lon, s, 10)) mpf_set_ui(e->geo.lon, 0);
   e->yaw = (s = ent_get(e, "yaw")) ? atof(s) : 0; e->pitch = (s = ent_get(e, "pitch")) ? atof(s) : 0; e->roll = (s = ent_get(e, "roll")) ? atof(s) : 0;
-  e->show = len_d(ent_get(e, "show"), 0); e->clear = len_d(ent_get(e, "clear"), 0);
+  e->show = len_d(ent_get(e, "show"), 0); e->clear = len_d(ent_get(e, "clear"), 0); e->close = (s = ent_get(e, "trees")) && !strcmp(s, "close");
   e->hascolor = (s = ent_get(e, "color")) && color_of(s, &e->color); e->hide = (s = ent_get(e, "hide")) && atoi(s);
   level = (s = ent_get(e, "level")) ? atoi(s) : d->level;
   /* size: how big it comes out overall. scale: how many times bigger. */

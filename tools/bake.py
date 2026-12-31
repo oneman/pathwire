@@ -37,6 +37,7 @@ LAYERS = {
     'outer_banks': (35.80, 36.60, -76.60, -75.20, 1600),  # ~65 m, Duck and the sounds, up to the state line
     'duck':      (36.130, 36.240, -75.790, -75.725, 10800),  # ~10 m, the town of Duck
     'kill_devil': (35.985, 36.050, -75.700, -75.635, 10800),  # ~10 m, Kill Devil Hills, where the Wrights flew
+    'washington': (38.866, 38.912, -77.067, -76.998, 10800),  # ~10 m, the middle of Washington
 }
 
 # the far side: heights from the Copernicus DEM, radar from 2010 to 2015. Over 11 of the 8000 m summits its highest
@@ -410,6 +411,21 @@ def pieces(r, also=()):
         yield (np.vstack([at(a), q[(s > a) & (s < b)], at(b)]), [x for x in r['routes'] or [] if on(x['between'])],
                {v for x in r['road_flags'] or [] if on(x['between']) for v in x['values']}, next((i for i, x in ways if on(x)), 0), m)
 
+def tunnels(rows, least=150):
+    """The motorways' tunnels: id -> where along it. Shorter ones are underpasses, open at both ends, and the ground is dug for those."""
+    import shapely, shapely.ops
+    g, at = [], []
+    for r in rows:
+        for f in r['road_flags'] or [] if r['class'] == 'motorway' else []:
+            if 'is_tunnel' in f['values']: a, b = f['between'] or (0., 1.); q = shapely.ops.substring(shapely.from_wkb(r['geometry']), a, b, normalized=True); g.append(shapely.transform(q, lambda p, c=np.cos(np.radians(q.centroid.y)): p * (111320 * c, 110990))); at.append((r['id'], (a, b)))
+    if not g: return {}
+    u, out = shapely.union_all([x.buffer(1) for x in g]), {}
+    for p in u.geoms if hasattr(u, 'geoms') else [u]:
+        if np.hypot(p.bounds[2] - p.bounds[0], p.bounds[3] - p.bounds[1]) >= least:
+            for x, (i, b) in zip(g, at):
+                if x.intersects(p): out.setdefault(i, []).append(b)
+    return out
+
 def tags_of(got):
     """way id -> its tags, for the interstates in WHOLE and every ramp and express lane within some 400 m of them"""
     import shapely, shapely.wkb
@@ -487,8 +503,8 @@ def old_lines(classes):                                            # what lines.
     return out
 
 def lines():
-    """A line's class is in the low byte. Above it: 4 bits of how many lanes and 1 for a ramp, for motorways, and 1 for what is
-    on a bridge or a bank, and so is in decks.pwd too.
+    """A line's class is in the low byte. Above it: 4 bits of how many lanes and 1 for a ramp, for motorways, 1 for what is
+    on a bridge or a bank, and so is in decks.pwd too, and 1 for what is in a tunnel.
     Such a line runs the way the traffic does and is one carriageway; the others are the whole road."""
     import shapely, shapely.wkb, pyarrow.compute as pc
     from shapely.geometry import shape, box
@@ -498,7 +514,7 @@ def lines():
         rs = cached(('roads', w), lambda: overture('transportation', 'segment', w[0], ['id', 'class', 'subclass', 'names', 'routes', 'road_flags', 'sources', 'geometry'], (pc.field('subtype') == 'road') & pc.field('class').isin(w[1])))
         print('  %d segments %s' % (len(rs), w[1]), flush=True)
         got += [r for r in rs if not (r['id'] in seen or seen.add(r['id']))]
-    tags = tags_of(got); near, up, cross, by = raised(got, tags)
+    tags = tags_of(got); near, up, cross, by = raised(got, tags); deep = tunnels(got)
     got += [r for r in near if r['id'] not in seen and (RANK[r['class']] != 5 or up.get(r['id']) or r['id'] in cross)]
     for r in got:
         u = up.get(r['id'], []); high = lambda m: any(a <= m <= b for a, b in u) << 13
@@ -513,7 +529,7 @@ def lines():
             if ('is_under_construction' in flags or t.get('highway') == 'construction') and not numbers({'routes': rt}, 'US:I'): continue     # not open yet
             n, ramp = lanes_of(r, flags, t)
             q = np.round(q * 1e6); q = q[np.concatenate([[True], (np.diff(q, axis=0) != 0).any(1)])]
-            if len(q) > 1: groups.setdefault((0 | n << 8 | ramp << 12 | high(m), title(rt, r['names'], '' if ramp else t.get('ref', ''))), []).append(shapely.LineString(q * 1e-6))
+            if len(q) > 1: groups.setdefault((0 | n << 8 | ramp << 12 | high(m) | any(a <= m <= b for a, b in deep.get(r['id'], [])) << 14, title(rt, r['names'], '' if ramp else t.get('ref', ''))), []).append(shapely.LineString(q * 1e-6))
     keep = []
     if os.path.isdir(NE):
         st = box(STATES[2], STATES[0], STATES[3], STATES[1])

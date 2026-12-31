@@ -37,7 +37,7 @@ lines.pwv  roads; rivers, state and county lines
 blocks.pwb  plain buildings
     Overture Maps Foundation, buildings theme, release 2026-12-16.0: (c) OpenStreetMap contributors, Microsoft,
     Esri Community Maps contributors and others, under ODbL 1.0. https://docs.overturemaps.org/attribution/
-    How high those in the Newport News shipyard near the pier at Duck and in Kill Devil Hills are: the laser scans below.
+    How high those in the Newport News shipyard, near the pier at Duck, in Kill Devil Hills and in the middle of Washington are: the laser scans below.
 
 waterfront.*.pwl  the Newport News shipyard's ground and seawalls, 2 m
     U.S. Geological Survey, 3D Elevation Program, laser scan VA_Norfolk_2013, flown in March 2013 (public domain),
@@ -47,6 +47,12 @@ duck_beach.*.pwl  the beach and dunes at Duck, 2 m
     NOAA, laser scan NC_HurFlo_NOAA_12_2020, flown after Hurricane Florence (public domain), from s3://usgs-lidar-public,
     made by tools/scan.py. It also says which of the trees in duck.c.pwl are bushes. The pier itself (world/duck.cfg) was
     measured from this one and from the U.S. Geological Survey's NC_Sandy_L14_2014 (public domain).
+
+mall.*.pwl  the National Mall in Washington, 2 m, and what covers it, 1 m
+ww2.*.pwl, vietnam.*.pwl, jefferson.*.pwl  the ground at three of its memorials, half a metre
+    U.S. Geological Survey, 3D Elevation Program, laser scan MD_VA_Sandy_NCR_2014, flown in 2014 (public domain), from
+    s3://usgs-lidar-public, made by tools/scan.py. It also says where trees stand. Pools, lawns, walks and buildings: Overture,
+    as for the roads, so these are under the ODbL too. The memorials and the Capitol (world/mall.cfg) were measured from this scan.
 
 first_flight.*.pwl  the Wright brothers' field at Kill Devil Hills, 2 m, and what covers it, 1 m
     The same NOAA scan as Duck's, made by tools/scan.py, which also says which of the trees in kill_devil.c.pwl are bushes. The runway,
@@ -59,7 +65,7 @@ decks.pwd  bridges near the interstate and the banks up to them
     Where they are and what goes over what: Overture and OpenStreetMap, as above. How high: worked out by tools/decks.py
     from that and the heights above. Bake the roads again after baking any height near the route.
 
-lines.pwv, decks.pwd, blocks.pwb and first_flight.c.pwl are therefore derived databases under the ODbL: pass them on under the same terms and
-keep this notice with them. That covers those files, not the program.
+lines.pwv, decks.pwd, blocks.pwb, first_flight.c.pwl and the Mall's layers (mall, ww2, vietnam, jefferson) are therefore derived
+databases under the ODbL: pass them on under the same terms and keep this notice with them. That covers those files, not the program.
 
 The fonts in src/ (gui_font.h, font.h, letters.h) and the key names in src/keys.h come from oneman/twentysix.
