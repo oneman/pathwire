@@ -227,6 +227,8 @@ void hud_draw(uint32_t *px, int w, int h, int samples)
     snprintf(a, sizeof a, "sun %.1f, %.1f up", view.sunaz, view.sunel); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + L, a, s1, 0xf4f7f8, 1);
     snprintf(a, sizeof a, "facing %.0f %s, tilt %.0f", cam.az, P[(int)floor(cam.az / 45 + .5) & 7], cam.tilt); txt(&f, down ? 10 : w - 10 - txw(a, s1), 8 + down + 2 * L, a, s1, 0xf4f7f8, 1); }
 
+  if ((i = runs_say(a, sizeof a)) && w > 100 * 8 * s1 && !shooting) { int x = (w - txw(a, s1)) / 2; if (i == 1) rect(&f, x - 14 * s1, 8 + 2 * s1, 8 * s1, 8 * s1, 0xe03030, 256); txt(&f, x, 8, a, s1, i == 1 ? 0xf4f7f8 : 0xffe08a, 1); }
+
   /* the scale: a round length at the middle of the view, in metres and in feet */
   sc = (cam.walk ? 5 : cam.dist) / (view.fy * h / view.h); want = 170 * s1 * sc;
   for (i = 0; i < 2; i++) {

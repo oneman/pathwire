@@ -99,7 +99,7 @@ static void event(xcb_generic_event_t *ev)
     if (c == 41) { con_open = !con_open; let_go(); dirty |= 2; break; }        /* the key under escape */
     if (con_open) { if (c == 1) { con_open = 0; dirty |= 2; } else con_key(c, sh, ct); break; }
     if (ct && c == 16) { quit = 1; break; }
-    if (ct && c == 31) { cmd("save"); break; }
+    if (ct && c == 31) { cmd(runs_recording() ? "savepoint" : "save"); break; }
     down[c] = 1; cmd_key(key_name(c, b), 1); break; }
   case XCB_KEY_RELEASE: { int c = ((xcb_key_release_event_t *)ev)->detail - 8; if (c < 0 || (focus && hid_took(c))) break; if (c == 42 || c == 54) boost = 0; if (c >= 0 && down[c]) { down[c] = 0; cmd_key(key_name(c, b), 0); } break; }
   case XCB_BUTTON_PRESS: { xcb_button_press_event_t *p = (void *)ev; mouse_x = p->event_x; mouse_y = p->event_y;
@@ -180,6 +180,9 @@ static void usage(void)
        "  --exec   run commands after the world has loaded (; between them)\n"
        "  --shot   write a picture and leave; needs no display\n"
        "  --batch  run the commands and leave\n"
+       "  --norecord  this run is not recorded, kept or sent anywhere, whoever you are\n"
+       "  --bare   the world's file alone, without its runs; nothing is recorded or kept\n"
+       "  --record record this run beside the world, window or not, and do not send it\n"
        "  --soft   draw on the processor, not by ray tracing on the graphics card\n"
        "  --rt     ray trace with whatever Vulkan has, even if that is only the processor");
 }
@@ -194,12 +197,15 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[i], "--exec") && i + 1 < argc && nex < 64) ex[nex++] = argv[++i];
     else if (!strcmp(argv[i], "--shot") && i + 1 < argc) { shot = argv[++i]; if (i + 1 < argc && strchr("123456789", argv[i + 1][0]) && strchr(argv[i + 1], 'x')) shotsize = argv[++i]; }
     else if (!strcmp(argv[i], "--batch")) batch = 1;
+    else if (!strcmp(argv[i], "--norecord")) runs_want = -1;
+    else if (!strcmp(argv[i], "--record")) runs_want = 1;
+    else if (!strcmp(argv[i], "--bare")) runs_bare = 1;
     else if (!strcmp(argv[i], "--soft")) rt = -1;
     else if (!strcmp(argv[i], "--rt")) rt = 1;
     else if (argv[i][0] == '-') { usage(); return strcmp(argv[i], "--help") && strcmp(argv[i], "-h") ? 2 : 0; }
     else world = argv[i];
   }
-  geo_start(); render_start(th);
+  atexit(runs_end); geo_start(); render_start(th);
   snprintf(p, sizeof p, "%s/data", getenv("PATHWIRE") ? getenv("PATHWIRE") : ".");
   if (!data_load(p)) fprintf(stderr, "pathwire: no map data in %s, so the earth is bare\n", p);
   keeping = !shot && !batch; cmd_start(); mouse_x = mouse_y = -1; cmd("standard"); cmdf("load %s", world);

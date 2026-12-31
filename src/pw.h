@@ -229,6 +229,20 @@ void keep_aside(void);  void keep_clear(void);     /* put what is kept in anothe
 int  keep_orphan(int argc, char **argv);           /* a line that makes no sense now, but may later: do not lose it */
 const char *keep_name(void);
 Base *keep_which(void);  void keep_use(Base *b);
+const char *keep_path(const Base *b);              /* its file, in full */
+int  keep_mine(Base *b);                           /* 0: another window has it */
+void keep_moved(void);                             /* what was placed is in a run now */
+
+/* ---- runs.c: every run of the origin player, and the world they add up to ---- */
+extern int runs_want;                              /* 1 record though there is no window, -1 do not record at all */
+extern int runs_bare;                              /* the world's file alone, without its runs */
+void runs_open(Base *b, const char *world);        /* its file has just been read: do what was done in its runs */
+void runs_saved(Base *b);  const char *runs_last(const char *world);  void runs_inside(const char *id);
+void runs_tick(double dt);  void runs_look(void);  void runs_end(void);
+int  runs_recording(void);  int runs_playing(void);  int runs_say(char *out, size_t n);
+int  runs_find(const char *s, int zero);  void runs_list(void);
+void runs_play(int n, double speed);  void runs_frame(double dt);  void runs_stop(void);
+void runs_rewind(int n);  void runs_savepoint(const char *name);  void runs_origin(const char *s);
 
 /* ---- cmd.c: everything that can be done, as commands ---- */
 typedef struct { const char *name; double v, lo, hi; const char *about; } Var;
@@ -244,6 +258,9 @@ void cmd_start(void);
 void cmd(const char *line);             /* run one line, as if typed */
 void cmdf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int  cmd_file(const char *path);
+void cmd_text(const char *text);        /* many lines, as if from a file */
+double eye_up(const char *s, double lat, double lon);
+void cmd_hush(int on);                  /* until it is off again, commands change the world without a word, or an undo; then it is worked out once */
 const char *cmd_find(const char *path, char *p, size_t n);      /* its whole path, NULL if there is none */
 void cmd_key(const char *key, int down);
 int  cmd_holds(const char *key);         /* 1 if the key is bound to something that lasts while it is down */

@@ -127,6 +127,30 @@ Things you put down with the cursor rest on what is under it: a table, a roof, a
 
 `revert` goes back to the world as it came. Neither that nor `clear` throws away what was placed: it is moved to a file with the date in its name, and `load` brings it back. `save world/mine.cfg` writes everything to one file, to give to someone or to start from. With two windows on one world, only the first one keeps things. `--shot` and `--batch` only keep what they are told to, with `keep`.
 
+## Playing is building
+
+A world is its file and everything its origin player has done in it. Each time they play, the run is recorded like a Quake demo: where they were, and what they added, moved, changed or took away. The next time, for everybody, the world is as they left it and you start where they stopped.
+
+    runs                     how the world got to be as it is, run by run
+    play                     the last run again, as it happened; play 3, play 3 x4
+    rewind 3                 the world as it was after run 3; rewind 0 is before any. undo comes back
+
+While a run plays, escape or moving stops it and leaves you there, in the world as it is now. From any of those you can go your own way: what you do then is yours, as above, and stays on your computer.
+
+### Being the origin player
+
+    origin on
+
+in the console, once. It holds for that one clone and no other. From then on, there, every run is recorded and a red dot says so. When you close the window it is committed and pushed to `main`, and is part of the world. `savepoint NAME`, or control and s, does that without stopping. **Anyone who can see the repository can see where you went, when, and everything you wrote on things.**
+
+* A run is `world/virginia.runs/DATE-TIME.run`: a time and a command on each line. Once finished it never changes, so two of them cannot collide. Moving all the time is some 20 kB a minute, a quarter of that in git; standing still is nothing.
+* `tools/share.sh` makes one commit with only the runs in it, on top of the newest `main`. Your branch, your files and your unpushed work are left alone, and it does not pull for you.
+* No network, or a crash: the run is safe on your disk and goes with the next one.
+* `./pathwire --norecord` is a run that is not recorded, kept or sent. `--shot`, `--batch` and `tryout` never are. `--bare` is the world's file without its runs.
+* `git config pathwire.remote` and `pathwire.branch` send them elsewhere than to `main` of `origin`. In a fork, you are the origin player of the fork.
+
+A run cannot break a world: whatever in it no longer fits, because the thing it moved is gone from the file, is left out and counted.
+
 ## How exact
 
 * Lengths are GMP rationals: 1/8 in is 127/40000 m and stays so. Places are 256 bit degrees on the WGS 84 spheroid, worked out to earth-centred metres in 256 bits. Only the distance from your eye to a thing is ever rounded to a double.
@@ -155,6 +179,7 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/units.c   exact lengths          src/geo.c     the spheroid and the sun
     src/data.c    ground, roads, blocks  src/ent.c     definitions and entities
     src/touch.c   what lies on what      src/keep.c    what you place stays
+    src/runs.c    runs: record, play     tools/share.sh  and send them to GitHub
     src/render.c  the processor's picture  src/cmd.c     commands, keys, undo, save
     src/rt.c      ray tracing: Vulkan    src/world.comp  the same, on the card
     src/trees.c   where trees stand      src/con.c     console and labels
