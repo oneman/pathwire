@@ -142,12 +142,38 @@ static int sheets_ours(void)                                                 /* 
   }
   return 1;
 }
+/* What a desktop may have left on, and would spoil our colours: HDR, a night light, a screen that waits for its picture. Off
+   while the screen is ours, and back as it was when it goes to somebody else, who may not look again. ask: only count them */
+static struct { uint32_t of, kind, prop; uint64_t was; int ours; } left_on[16]; static int nleft;
+static int set_prop(uint32_t of, uint32_t kind, uint32_t prop, uint64_t v) { struct drm_mode_obj_set_property q = { .value = v, .prop_id = prop, .obj_id = of, .obj_type = kind }; return !ctl(scr.fd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &q); }
+static int colours_plain(int ask)
+{
+  static const char *const P[] = { "HDR_OUTPUT_METADATA", "Colorspace", "CTM", "GAMMA_LUT", "DEGAMMA_LUT", "VRR_ENABLED" }; int o, n = 0; uint32_t j; size_t k;
+  for (o = 0; o < 2; o++) {
+    uint32_t prop[64], of = o ? scr.conn : scr.crtc, kind = o ? DRM_MODE_OBJECT_CONNECTOR : DRM_MODE_OBJECT_CRTC; uint64_t val[64]; struct drm_mode_obj_get_properties op = { .props_ptr = PTR(prop), .prop_values_ptr = PTR(val), .count_props = 64, .obj_id = of, .obj_type = kind };
+    if (ctl(scr.fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) < 0) continue;
+    for (j = 0; j < op.count_props && j < 64; j++) {
+      struct drm_mode_get_property p = { .prop_id = prop[j] }; struct drm_mode_get_blob g = { .blob_id = val[j] }; uint64_t was = val[j]; int ours = 0; if (!val[j] || ctl(scr.fd, DRM_IOCTL_MODE_GETPROPERTY, &p) < 0) continue;
+      for (k = 0; k < sizeof P / sizeof *P && strcmp(p.name, P[k]); k++) ;
+      if (k == sizeof P / sizeof *P) continue;
+      n++; if (ask) { printf("           %s is on. It goes off while pathwire_drm has the screen, and on again after\n", p.name); continue; }
+      if (p.flags & DRM_MODE_PROP_BLOB && !ctl(scr.fd, DRM_IOCTL_MODE_GETPROPBLOB, &g) && g.length) {      /* a copy of our own, as theirs may be gone by then */
+        void *b = malloc(g.length); struct drm_mode_create_blob c = { .data = PTR(b), .length = g.length }; g.data = PTR(b);
+        if (!ctl(scr.fd, DRM_IOCTL_MODE_GETPROPBLOB, &g) && !ctl(scr.fd, DRM_IOCTL_MODE_CREATEPROPBLOB, &c)) { was = c.blob_id; ours = 1; }
+        free(b);
+      }
+      if (set_prop(of, kind, prop[j], 0) && nleft < 16) { left_on[nleft].of = of; left_on[nleft].kind = kind; left_on[nleft].prop = prop[j]; left_on[nleft].was = was; left_on[nleft++].ours = ours; }
+    }
+  }
+  return n;
+}
+static void colours_back(void) { while (nleft) { struct drm_mode_destroy_blob d = { .blob_id = left_on[--nleft].was }; set_prop(left_on[nleft].of, left_on[nleft].kind, left_on[nleft].prop, left_on[nleft].was); if (left_on[nleft].ours) ctl(scr.fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &d); } }
 static int light(int i)                                                      /* set the screen up from nothing, showing this */
 {
   struct drm_mode_crtc c = { .crtc_id = scr.crtc, .fb_id = sheet[i].fb, .set_connectors_ptr = PTR(&scr.conn), .count_connectors = 1, .mode = scr.mode, .mode_valid = 1 };
   struct drm_mode_cursor no = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = scr.crtc };
   if (ctl(scr.fd, DRM_IOCTL_MODE_SETCRTC, &c) < 0) return 0;
-  ctl(scr.fd, DRM_IOCTL_MODE_CURSOR, &no); lit = 1; return 1;                /* and no cursor that somebody left there */
+  ctl(scr.fd, DRM_IOCTL_MODE_CURSOR, &no); if (!lit) colours_plain(0); lit = 1; return 1;                /* and no cursor that somebody left there */
 }
 static void hear_screen(int ms) { struct pollfd p = { scr.fd, POLLIN, 0 }; char b[1024]; if (poll(&p, 1, ms) > 0 && read(scr.fd, b, sizeof b) < 0) usleep(1000); }      /* it says when the picture has changed; that is all there is to hear */
 static int flip(int i)                                                       /* at the screen's next refresh. Comes back once it is there */
@@ -235,7 +261,7 @@ static void leave(void)                                                      /* 
   int i; static int once; if (once++) return;
   if (showing) { screen_quiet(); pthread_mutex_lock(&mu); over_ = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); pthread_join(shower, NULL); showing = 0; }
   hid_focus(0);
-  if (scr.fd >= 0) { for (i = 0; i < 2 * SHEETS; i++) sheet_drop(i); ctl(scr.fd, DRM_IOCTL_DROP_MASTER, 0); close(scr.fd); scr.fd = -1; }      /* first let go of the screen, or the console cannot have it */
+  if (scr.fd >= 0) { if (!away) colours_back(); for (i = 0; i < 2 * SHEETS; i++) sheet_drop(i); ctl(scr.fd, DRM_IOCTL_DROP_MASTER, 0); close(scr.fd); scr.fd = -1; }      /* first let go of the screen, or the console cannot have it */
   if (guard > 0) { plain_console(); if (write(guard_pipe, "q", 1) < 0) kill(guard, SIGKILL); close(guard_pipe); waitpid(guard, NULL, 0); guard = 0; }
 }
 static int have_screen(void) { int k; for (k = 0; k < 100; k++) { if (!ctl(scr.fd, DRM_IOCTL_SET_MASTER, 0)) return 1; if (errno != EBUSY && errno != EINVAL) break; usleep(20000); } return 0; }      /* whoever had it may be a moment letting go */
@@ -315,7 +341,7 @@ static int events(void)
 {
   if (told_go && !away) {                                                    /* another console wants the screen: finish, and let it */
     told_go = 0; screen_quiet(); pthread_mutex_lock(&mu); away = 1; pthread_mutex_unlock(&mu); lit = 0; hid_focus(0); let_go(); drag = again = shift = control = alt = 0; mute(0);
-    ctl(scr.fd, DRM_IOCTL_DROP_MASTER, 0); ioctl(tty, VT_RELDISP, 1);
+    colours_back(); ctl(scr.fd, DRM_IOCTL_DROP_MASTER, 0); ioctl(tty, VT_RELDISP, 1);
   }
   if (told_back) {
     told_back = told_go = 0; ioctl(tty, VT_RELDISP, VT_ACKACQ); if (!have_screen()) { fprintf(stderr, "pathwire_drm: the screen was not given back: %s\n", strerror(errno)); quit = 1; }
@@ -389,7 +415,7 @@ static void said(const char *f, ...) { va_list a; printf("  "); va_start(a, f); 
 static int check(int rt)
 {
   int bad = 0, i, n; char b[80]; double t; const int there = find_screen(1);
-  if (!there) bad = 1; else printf("           %s is the one that is used; --screen NAME for another\n", scr.name);
+  if (!there) bad = 1; else printf("           %s is the one that is used; --screen NAME for another\n", scr.name), colours_plain(1);
   puts("devices"); hid_start(&HID); hid_focus(1); hid_list(said); if (!hid_keyboard()) { puts("           no keyboard that may be read, so it will not start: run tools/permissions.sh"); bad = 1; } hid_focus(0);
   if (console()) puts("console    this is one, so pathwire_drm can start here"); else puts("console    this is a window or a login from afar. Go to a console to start it: Ctrl Alt F3, and log in");
   if (!there) return 1;
