@@ -156,6 +156,7 @@ static int colours_plain(int ask)
       struct drm_mode_get_property p = { .prop_id = prop[j] }; struct drm_mode_get_blob g = { .blob_id = val[j] }; uint64_t was = val[j]; int ours = 0; if (!val[j] || ctl(scr.fd, DRM_IOCTL_MODE_GETPROPERTY, &p) < 0) continue;
       for (k = 0; k < sizeof P / sizeof *P && strcmp(p.name, P[k]); k++) ;
       if (k == sizeof P / sizeof *P) continue;
+      if (!k) { struct hdr_output_metadata m = { 0 }; g.length = sizeof m; g.data = PTR(&m); if (!ctl(scr.fd, DRM_IOCTL_MODE_GETPROPBLOB, &g) && !m.hdmi_metadata_type1.eotf) continue; g = (struct drm_mode_get_blob){ .blob_id = val[j] }; }      /* it is there, and says that there is no HDR */
       n++; if (ask) { printf("           %s is on. It goes off while pathwire_drm has the screen, and on again after\n", p.name); continue; }
       if (p.flags & DRM_MODE_PROP_BLOB && !ctl(scr.fd, DRM_IOCTL_MODE_GETPROPBLOB, &g) && g.length) {      /* a copy of our own, as theirs may be gone by then */
         void *b = malloc(g.length); struct drm_mode_create_blob c = { .data = PTR(b), .length = g.length }; g.data = PTR(b);

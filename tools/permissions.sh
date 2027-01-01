@@ -43,8 +43,11 @@ if [ "$(id -u)" != 0 ]; then command -v sudo >/dev/null || { echo "run this as r
 now() { udevadm control --reload; udevadm trigger --action=change --subsystem-match=hidraw --subsystem-match=drm; udevadm settle; }
 
 if [ "$1" = --undo ]; then
-  rm -f $rules; for h in /dev/hidraw*; do [ ! -e "$h" ] || ! command -v setfacl >/dev/null || setfacl -b "$h"; done
-  now; echo "taken out: $rules"; exit
+  rm -f $rules; now
+  for h in /dev/hidraw*; do                                # shut again, but for what some other rule lets you use
+    [ -e "$h" ] || continue; udevadm info --query=property --name="$h" | grep -q '^CURRENT_TAGS=.*:uaccess:' || setfacl -b "$h"
+  done
+  echo "taken out: $rules"; exit
 fi
 new=$(make_rules); mkdir -p /etc/udev/rules.d; printf '%s\n' "$new" >$rules; chmod 644 $rules; now; echo "written: $rules"
 
