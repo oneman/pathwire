@@ -40,6 +40,24 @@ The graphics card draws it, by tracing rays, if it can (Vulkan 1.2 with ray quer
     ./pathwire --shot a.png 1920x1080 --exec "goto shipyard 2km 20 65"      a picture, no window needed
     ./pathwire --batch --exec "dist shipyard us_capitol"                    just answers
 
+### With no desktop
+
+`pathwire_drm` is the same pathwire without a window: no X, no Wayland, no compositor. It has the whole screen of a text console, puts its picture there through the kernel (DRM), and reads the keyboard, the mouse and a gamepad from the kernel too (hidraw). The graphics card still draws by Vulkan, and sound still goes through PipeWire.
+
+    make pathwire_drm
+    tools/permissions.sh            once: lets you read the keyboard and the mouse. It asks for your password
+    ./pathwire_drm --check          what is there and what is missing. Takes nothing, so run it anywhere
+
+Then press Ctrl Alt F3, log in, and
+
+    ./pathwire_drm
+
+**Ctrl Q** leaves. Ctrl Alt F1 to F12 goes to another console, or back to the desktop, and it is still there when you return. All else is as below. `--size 2560x1440@144` picks another of the screen's own sizes, `--screen DP-2` another screen.
+
+If the picture is scrambled, `--copy` has each one copied to the screen instead of read straight from the graphics card. If it dies, the console comes back by itself.
+
+`tools/permissions.sh` lets in only the keyboards, mice and gamepads that are plugged in when you run it, and only for whoever is logged in at the computer itself. Run it again for a new keyboard. Mind that any program you run can then read what is typed on that keyboard, in any window. `--show` prints the rules and changes nothing, `--undo` takes them out. A laptop's own keyboard is usually not a hid device, and then this cannot use it.
+
 ## Get about
 
 Everything glides. It starts and stops softly, a drag coasts on after you let go, and the speed fits your height: a crawl beside a ruler, a continent a second from space. Going to a place is a flight there. You can go right round the earth in any direction, over the poles too.
@@ -73,7 +91,7 @@ While you move, sharpness gives way to speed if the machine needs it, and comes 
 
 ### Straight from the devices
 
-A gamepad works, and a drag that turns you is not stopped by the edge of the screen, once pathwire may read them from `/dev/hidraw*`. That is root's alone at first. `devices` in the console lists what is plugged in and prints the udev lines that let you read exactly those.
+A gamepad works, and a drag that turns you is not stopped by the edge of the screen, once pathwire may read them from `/dev/hidraw*`. That is root's alone at first. `tools/permissions.sh` lets you in (see above), or `devices` in the console lists what is plugged in and prints the udev lines that let you read exactly those.
 
 | gamepad | |
 |---|---|
@@ -243,8 +261,9 @@ To sharpen a place, bake another box of it: see `tools/bake.py` (`layer`, or `mo
     src/trees.c   where trees stand      src/house.c   a house or a fence from one line
     src/con.c     console and labels
     src/main.c    the window: xcb        src/hid.c     keyboard, mouse, gamepad: hidraw
+    src/pathwire_drm.c  no window: DRM   tools/permissions.sh  who may read those
     src/sound.c   what you hear: pipewire  src/guide.c   what leads you somewhere
 
 ## Not yet
 
-A wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`.
+A wasm build for the browser. Only `main.c` knows about xcb, so another screen means another `main.c`, as `pathwire_drm.c` is.

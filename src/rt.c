@@ -25,13 +25,16 @@ uint32_t *rt_over(int w, int h) { (void)w; (void)h; return 0; }
 void rt_stop(void) { }
 #else
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
+#ifndef PW_DRM                                                               /* pathwire_drm is built from this file too, with no window and no xcb */
 #include <xcb/xcb.h>
 #include <vulkan/vulkan_xcb.h>
+#endif
 #include "font.h"
 #include "world_spv.h"
 
@@ -608,7 +611,7 @@ typedef struct { VkImage i; VkDeviceMemory m; VkImageView v; int w, h; } Img;
 enum { I_ALB, I_NRM0, I_NRM1, I_OWN, I_Z0, I_Z1, I_RAW, I_HIST0, I_HIST1, I_MOM0, I_MOM1, I_TA, I_TB, I_TAA0, I_TAA1, I_SUM, I_SCREEN, NIMG };
 enum { L_SUN, L_MANY, L_SKY, L_LIGHT, NLUT };
 static Img img[NIMG], lut[NLUT]; static int iw, ih; static VkSampler smp, smp_round; static VkDescriptorSetLayout dsl; static VkDescriptorPool dpool; static VkPipelineLayout pl; enum { P_TRACE, P_TIME, P_SMOOTH, P_MIX, P_HOLD, P_SHOW, P_LUTS, NPIPE }; static VkPipeline pipes[NPIPE];
-static VkSurfaceKHR surf; static VkSwapchainKHR chain; static VkImage simg[8]; static VkSemaphore sdone[8]; static uint32_t nsimg; static int sw, sh, stale; static VkAccelerationStructureKHR top; static Mem m_top; static int top_n; static Buf over, back; static int *was_lo, *was_hi; static uint32_t *over_px; static int ow, oh;
+static VkSurfaceKHR surf; static VkSwapchainKHR chain; static VkSemaphore sdone[8]; static uint32_t nsimg; static int sw, sh, stale, onto;      /* onto: there is somewhere to show it */ static VkAccelerationStructureKHR top; static Mem m_top; static int top_n; static Buf over, back; static int *was_lo, *was_hi; static uint32_t *over_px; static int ow, oh;
 
 static void img_free(Img *g) { if (g->v) vkDestroyImageView(dev, g->v, NULL); if (g->i) vkDestroyImage(dev, g->i, NULL); if (g->m) vkFreeMemory(dev, g->m, NULL); memset(g, 0, sizeof *g); }
 static int img_new(Img *g, int w, int h, VkFormat f)
@@ -673,25 +676,108 @@ static pthread_t maker[COUNT(PROG)]; static int nmaker; static _Atomic int made,
 static void *make_pipe(void *k_) { int k = (int)(intptr_t)k_; if (!pipe_new(PROG[k].i, PROG[k].code, PROG[k].n)) unmade++; made++; return NULL; }
 static void pipes_begin(void) { int k; for (k = 0; k < (int)COUNT(PROG); k++) if (pthread_create(&maker[nmaker], NULL, make_pipe, (void *)(intptr_t)k)) make_pipe((void *)(intptr_t)k); else nmaker++; }
 static int pipes_end(void) { while (nmaker) pthread_join(maker[--nmaker], NULL); return !unmade; }
+#ifndef PW_DRM
+static VkImage simg[8];
 static int chain_new(int w, int h)
 {
   VkSurfaceCapabilitiesKHR c; VkSwapchainCreateInfoKHR ci = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf, .imageFormat = VK_FORMAT_B8G8R8A8_UNORM, .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT, .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE }; VkSwapchainKHR old = chain; uint32_t i;
   all_quiet(); if (!OK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &c))) return 0;
   if (c.currentExtent.width != 0xffffffffu) { w = c.currentExtent.width; h = c.currentExtent.height; } if (!w || !h) return 0;
   ci.imageExtent.width = w; ci.imageExtent.height = h; ci.minImageCount = c.minImageCount < 3 && (!c.maxImageCount || c.maxImageCount >= 3) ? 3 : c.minImageCount; ci.preTransform = c.currentTransform; ci.oldSwapchain = old; if (!(c.supportedCompositeAlpha & ci.compositeAlpha)) ci.compositeAlpha = c.supportedCompositeAlpha & -c.supportedCompositeAlpha;
-  if (!OK(vkCreateSwapchainKHR(dev, &ci, NULL, &chain))) { chain = VK_NULL_HANDLE; if (old) vkDestroySwapchainKHR(dev, old, NULL); return 0; }
+  if (!OK(vkCreateSwapchainKHR(dev, &ci, NULL, &chain))) { chain = VK_NULL_HANDLE; nsimg = 0; if (old) vkDestroySwapchainKHR(dev, old, NULL); return 0; }
   if (old) vkDestroySwapchainKHR(dev, old, NULL);
   nsimg = COUNT(simg); vkGetSwapchainImagesKHR(dev, chain, &nsimg, simg); sw = w; sh = h; stale = 0;
   for (i = 0; i < nsimg; i++) { VkSemaphoreCreateInfo s = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; if (sdone[i]) vkDestroySemaphore(dev, sdone[i], NULL); vkCreateSemaphore(dev, &s, NULL, &sdone[i]); }
   return 1;
 }
+#else
+/* With no window there is no swapchain either. These are SHEETS pictures of our own, in the card's memory, and the screen
+   reads them from there: each is handed over as a dma-buf, laid out in a way that both the card and its screen know. If
+   there is no such way, the pixels are copied here and pathwire_drm.c puts them up */
+static Img sheet[SHEETS]; static Buf plain[SHEETS]; static VkSemaphore drawn; static uint64_t ndrawn, drawn_at[SHEETS]; static int can_share, direct; static uint32_t outside;
+static PFN_vkGetMemoryFdKHR p_fd; static PFN_vkGetImageDrmFormatModifierPropertiesEXT p_mod;
+static const char *const SHARE[4] = { VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME };
+static int ways(uint64_t *o, int w, int h)                                   /* every layout that the card can draw in and the screen can read */
+{
+  uint64_t scr[128]; VkDrmFormatModifierPropertiesEXT m[128]; VkDrmFormatModifierPropertiesListEXT l = { .sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT, .drmFormatModifierCount = 128, .pDrmFormatModifierProperties = m }; VkFormatProperties2 f = { .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &l }; int ns = screen_layouts(scr, 128), j, n = 0; uint32_t i;
+  if (ns) vkGetPhysicalDeviceFormatProperties2(pd, VK_FORMAT_B8G8R8A8_UNORM, &f); else return 0;
+  for (i = 0; i < l.drmFormatModifierCount; i++) {
+    VkPhysicalDeviceImageDrmFormatModifierInfoEXT mi = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT, .drmFormatModifier = m[i].drmFormatModifier }; VkPhysicalDeviceExternalImageFormatInfo xi = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO, .pNext = &mi, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT };
+    VkPhysicalDeviceImageFormatInfo2 fi2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, .pNext = &xi, .format = VK_FORMAT_B8G8R8A8_UNORM, .type = VK_IMAGE_TYPE_2D, .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT, .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT }; VkExternalImageFormatProperties xp = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES }; VkImageFormatProperties2 ip = { .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, .pNext = &xp };
+    if (m[i].drmFormatModifierPlaneCount != 1 || !(m[i].drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) continue;
+    for (j = 0; j < ns && scr[j] != m[i].drmFormatModifier; j++) ;
+    if (j == ns || vkGetPhysicalDeviceImageFormatProperties2(pd, &fi2, &ip) != VK_SUCCESS || !(xp.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) || (int)ip.imageFormatProperties.maxExtent.width < w || (int)ip.imageFormatProperties.maxExtent.height < h) continue;
+    o[n++] = m[i].drmFormatModifier;
+  }
+  return n;
+}
+static int sheet_new(Img *g, int w, int h, const uint64_t *mod, int nmod)
+{
+  VkImageDrmFormatModifierListCreateInfoEXT ml = { .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT, .drmFormatModifierCount = nmod, .pDrmFormatModifiers = mod }; VkExternalMemoryImageCreateInfo xi = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .pNext = &ml, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT };
+  VkImageCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = nmod ? &xi : NULL, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM, .extent = { w, h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = nmod ? VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT : VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | (nmod ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT) };
+  VkMemoryDedicatedAllocateInfo da = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO }; VkExportMemoryAllocateInfo xa = { .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, .pNext = &da, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT }; VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = nmod ? &xa : NULL }; VkMemoryRequirements r; int t;
+  img_free(g); g->w = w; g->h = h; if (!OK(vkCreateImage(dev, &ci, NULL, &g->i))) return 0;
+  vkGetImageMemoryRequirements(dev, g->i, &r); da.image = g->i; ai.allocationSize = r.size; if ((t = mem_type(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) < 0 && (t = mem_type(r.memoryTypeBits, 0)) < 0) return 0;
+  ai.memoryTypeIndex = t; return OK(vkAllocateMemory(dev, &ai, NULL, &g->m)) && OK(vkBindImageMemory(dev, g->i, g->m, 0));
+}
+/* picture i goes from being drawn to being read by the screen, or is fetched here */
+static void sheet_over(int i)
+{
+  VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcQueueFamilyIndex = direct ? qf : VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = direct ? outside : VK_QUEUE_FAMILY_IGNORED, .image = sheet[i].i, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .newLayout = direct ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = direct ? 0 : VK_ACCESS_TRANSFER_READ_BIT };
+  VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { sw, sh, 1 } }; VkBufferMemoryBarrier h = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .buffer = plain[i].b, .size = VK_WHOLE_SIZE, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, direct ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+  if (!direct) { vkCmdCopyImageToBuffer(cb, sheet[i].i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, plain[i].b, 1, &c); vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &h, 0, NULL); }
+}
+static void sheet_under(int i)                                               /* and back. What was on it does not matter */
+{
+  VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = sheet[i].i, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT };
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+}
+static void sheets_free(void) { int i; screen_quiet(); for (i = 0; i < SHEETS; i++) { img_free(&sheet[i]); buf_free(&plain[i]); } nsimg = 0; }
+static int offer(int i)                                                      /* to the screen */
+{
+  VkImageDrmFormatModifierPropertiesEXT mp_ = { .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT }; VkImageSubresource sub = { VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0 }; VkSubresourceLayout at; VkMemoryGetFdInfoKHR gi = { .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, .memory = sheet[i].m, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT }; int fd;
+  if (!OK(p_mod(dev, sheet[i].i, &mp_)) || !OK(p_fd(dev, &gi, &fd))) return 0;
+  vkGetImageSubresourceLayout(dev, sheet[i].i, &sub, &at); return screen_offer(i, sheet[i].w, sheet[i].h, fd, at.offset, at.rowPitch, mp_.drmFormatModifier);
+}
+static int chain_new(int w, int h)
+{
+  uint64_t mod[128]; int i, n; VkClearColorValue black = { { 0 } }; VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+  all_quiet(); sheets_free(); sw = w; sh = h; direct = can_share && (n = ways(mod, w, h)) > 0;
+  if (direct) {
+    for (i = 0; i < SHEETS && direct; i++) direct = sheet_new(&sheet[i], w, h, mod, n);
+    if (direct) { begin(); for (i = 0; i < SHEETS; i++) { sheet_under(i); vkCmdClearColorImage(cb, sheet[i].i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all); sheet_over(i); } all_quiet(); }
+    for (i = 0; i < SHEETS && direct; i++) direct = offer(i);
+    if (!direct) sheets_free();
+  }
+  if (!direct) for (i = 0; i < SHEETS; i++) if (!sheet_new(&sheet[i], w, h, NULL, 0) || !buf_new(&plain[i], (VkDeviceSize)w * h * 4, TO_HERE)) { sheets_free(); return 0; }
+  nsimg = SHEETS; stale = 0; return 1;
+}
+/* wait until picture i is finished. px: its pixels, or NULL where the screen reads them itself. This is called from another thread */
+int rt_done(int i, const uint32_t **px)
+{
+  VkSemaphoreWaitInfo w = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &drawn, .pValues = &drawn_at[i] }; VkResult r; int k = 0;
+  while ((r = vkWaitSemaphores(dev, &w, 1000000000ull)) == VK_TIMEOUT && k++ < 120) ;
+  *px = direct ? NULL : (const uint32_t *)plain[i].p; return r == VK_SUCCESS;
+}
+#endif
 
 int rt_start(void *x, uint32_t win, int must)
 {
-  VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "pathwire", .apiVersion = VK_API_VERSION_1_2 }; const char *ie[2] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME }, *lay = "VK_LAYER_KHRONOS_validation", *de[4] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_SWAPCHAIN_EXTENSION_NAME };
-  VkInstanceCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app, .enabledExtensionCount = x ? 2 : 0, .ppEnabledExtensionNames = ie, .enabledLayerCount = !!getenv("PW_VKCHECK"), .ppEnabledLayerNames = &lay }; VkPhysicalDevice all[16]; uint32_t n = 16, i, k; int best = -1, j;
+#ifdef PW_DRM
+  const char *ie[1] = { 0 }, *de[7] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME }; const uint32_t nie = 0; uint32_t nde = 3;
+#else
+  const char *ie[2] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME }, *de[4] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_SWAPCHAIN_EXTENSION_NAME }; const uint32_t nie = x ? 2 : 0, nde = x ? 4 : 3;
+#endif
+  VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "pathwire", .apiVersion = VK_API_VERSION_1_2 }; const char *lay = "VK_LAYER_KHRONOS_validation";
+  VkInstanceCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app, .enabledExtensionCount = nie, .ppEnabledExtensionNames = ie, .enabledLayerCount = !!getenv("PW_VKCHECK"), .ppEnabledLayerNames = &lay }; VkPhysicalDevice all[16]; uint32_t n = 16, i, k; int best = -1, j;
   if (vkCreateInstance(&ii, NULL, &inst) != VK_SUCCESS) { if (must) con_print("no Vulkan driver here"); return 0; }
+#ifdef PW_DRM
+  (void)win;
+#else
   if (x) { VkXcbSurfaceCreateInfoKHR si = { .sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR, .connection = x, .window = win }; if (!OK(vkCreateXcbSurfaceKHR(inst, &si, NULL, &surf))) return 0; }
+#endif
+  onto = !!x;
   if (vkEnumeratePhysicalDevices(inst, &n, all) < 0) n = 0;
   for (i = 0; i < n; i++) {
     VkPhysicalDeviceProperties p; VkExtensionProperties *e; uint32_t ne = 0; int has = 0, s; vkGetPhysicalDeviceProperties(all[i], &p); vkEnumerateDeviceExtensionProperties(all[i], NULL, &ne, NULL); e = malloc((ne + 1) * sizeof *e); vkEnumerateDeviceExtensionProperties(all[i], NULL, &ne, e);
@@ -703,14 +789,25 @@ int rt_start(void *x, uint32_t win, int must)
   if (best < 0) { if (must) con_print("no graphics card here can trace rays"); return 0; }
   vkGetPhysicalDeviceMemoryProperties(pd, &mp);
   { VkPhysicalDeviceAccelerationStructurePropertiesKHR ap = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR }; VkPhysicalDeviceProperties2 p2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &ap }; vkGetPhysicalDeviceProperties2(pd, &p2); scr_align = ap.minAccelerationStructureScratchOffsetAlignment > 256 ? ap.minAccelerationStructureScratchOffsetAlignment : 256; }
-  { VkQueueFamilyProperties q[16]; n = 16; vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, q); for (qf = 0; qf < n; qf++) { VkBool32 can = VK_TRUE; if (x) vkGetPhysicalDeviceSurfaceSupportKHR(pd, qf, surf, &can); if (q[qf].queueFlags & VK_QUEUE_COMPUTE_BIT && q[qf].queueFlags & VK_QUEUE_GRAPHICS_BIT && can && q[qf].timestampValidBits) break; } if (qf == n) { if (must) con_print("the graphics card cannot draw to this window"); return 0; } }
+  { VkQueueFamilyProperties q[16]; n = 16; vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, q); for (qf = 0; qf < n; qf++) { VkBool32 can = VK_TRUE; if (surf) vkGetPhysicalDeviceSurfaceSupportKHR(pd, qf, surf, &can); if (q[qf].queueFlags & VK_QUEUE_COMPUTE_BIT && q[qf].queueFlags & VK_QUEUE_GRAPHICS_BIT && can && q[qf].timestampValidBits) break; } if (qf == n) { if (must) con_print("the graphics card cannot draw to this window"); return 0; } }
+#ifdef PW_DRM
+  if (x) {                                                                   /* can it share its pictures with the screen? */
+    VkExtensionProperties *e; uint32_t ne = 0; int has = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, NULL); e = malloc((ne + 1) * sizeof *e); vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, e);
+    for (j = 0; j < 4; j++) for (k = 0; k < ne; k++) if (!strcmp(e[k].extensionName, SHARE[j])) { de[nde++] = SHARE[j]; has |= 1 << j; break; }
+    can_share = (has & 7) == 7; outside = has & 8 ? VK_QUEUE_FAMILY_FOREIGN_EXT : VK_QUEUE_FAMILY_EXTERNAL; free(e);
+  }
+#endif
   { float one = 1; VkDeviceQueueCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qf, .queueCount = 1, .pQueuePriorities = &one };
     VkPhysicalDeviceRayQueryFeaturesKHR rq = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, .rayQuery = VK_TRUE }; VkPhysicalDeviceAccelerationStructureFeaturesKHR as = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, .pNext = &rq, .accelerationStructure = VK_TRUE };
-    VkPhysicalDeviceVulkan12Features v12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &as, .bufferDeviceAddress = VK_TRUE, .scalarBlockLayout = VK_TRUE }; VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v12, .features = { .shaderInt64 = VK_TRUE, .shaderFloat64 = VK_TRUE, .shaderStorageImageExtendedFormats = VK_TRUE } };
-    VkDeviceCreateInfo di = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi, .enabledExtensionCount = x ? 4 : 3, .ppEnabledExtensionNames = de }; if (!OK(vkCreateDevice(pd, &di, NULL, &dev))) return 0; }
+    VkPhysicalDeviceVulkan12Features v12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &as, .bufferDeviceAddress = VK_TRUE, .scalarBlockLayout = VK_TRUE, .timelineSemaphore = VK_TRUE }; VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v12, .features = { .shaderInt64 = VK_TRUE, .shaderFloat64 = VK_TRUE, .shaderStorageImageExtendedFormats = VK_TRUE } };
+    VkDeviceCreateInfo di = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi, .enabledExtensionCount = nde, .ppEnabledExtensionNames = de }; if (!OK(vkCreateDevice(pd, &di, NULL, &dev))) return 0; }
   vkGetDeviceQueue(dev, qf, 0, &queue);
 #define GET(v, n_) if (!(v = (PFN_##n_)vkGetDeviceProcAddr(dev, #n_))) return 0
   GET(p_sizes, vkGetAccelerationStructureBuildSizesKHR); GET(p_create, vkCreateAccelerationStructureKHR); GET(p_destroy, vkDestroyAccelerationStructureKHR); GET(p_build, vkCmdBuildAccelerationStructuresKHR); GET(p_addr, vkGetAccelerationStructureDeviceAddressKHR);
+#ifdef PW_DRM
+  if (can_share) { GET(p_fd, vkGetMemoryFdKHR); GET(p_mod, vkGetImageDrmFormatModifierPropertiesEXT); }
+  { VkSemaphoreTypeCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE }; VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &ti }; if (!OK(vkCreateSemaphore(dev, &si, NULL, &drawn))) return 0; }
+#endif
   { VkCommandPoolCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = qf }; VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * NF }; if (!OK(vkCreateCommandPool(dev, &ci, NULL, &pool)) || !OK(vkCreateQueryPool(dev, &qi, NULL, &times))) return 0; }
   { VkSamplerCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE }; vkCreateSampler(dev, &si, NULL, &smp); si.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT; vkCreateSampler(dev, &si, NULL, &smp_round); }
   { VkDescriptorSetLayoutBinding b[26]; VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 26, .pBindings = b }; VkDescriptorPoolSize ps[5] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NF }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NF }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, NF }, { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * NF }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 20 * NF } }; VkDescriptorPoolCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = NF, .poolSizeCount = 5, .pPoolSizes = ps };
@@ -739,6 +836,9 @@ void rt_stop(void)
 {
   int i; pipes_end(); if (!rt_on) return;
   rt_on = 0; all_quiet(); vkDeviceWaitIdle(dev);
+#ifdef PW_DRM
+  sheets_free(); vkDestroySemaphore(dev, drawn, NULL);
+#endif
   if (chain) vkDestroySwapchainKHR(dev, chain, NULL);
   for (i = 0; i < COUNT(sdone); i++) if (sdone[i]) vkDestroySemaphore(dev, sdone[i], NULL);
   for (i = 0; i < NPIPE; i++) vkDestroyPipeline(dev, pipes[i], NULL);
@@ -776,6 +876,7 @@ static void find_all(void)                                                   /* 
   build_now(); w.dstSet = fr[set_now].set; vkUpdateDescriptorSets(dev, 1, &w, 0, NULL); render_patches = nshow; if (getenv("PW_STEPS")) fprintf(stderr, "%d patches, %d trees, %d in all, %.0f MB on the card\n", nshow, nt, n, card_used / 1048576.); render_tris = nshow * NTRI;
 }
 
+#ifndef PW_DRM
 static void present(void)                                                    /* the picture in I_SCREEN to the window; also ends the frame */
 {
   uint32_t i = 0; VkResult r; VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT };
@@ -787,6 +888,16 @@ static void present(void)                                                    /* 
   b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0; b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &b);
   submit(fr[fi].got, sdone[i]); pi.pWaitSemaphores = &sdone[i]; r = vkQueuePresentKHR(queue, &pi); if (r != VK_SUCCESS) stale = 1;
 }
+#else
+static void present(void)                                                    /* the picture in I_SCREEN to the screen itself; also ends the frame */
+{
+  VkImageBlit c = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { iw, ih, 1 } }, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { sw, sh, 1 } } }; int i;
+  VkTimelineSemaphoreSubmitInfo ti = { .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &ndrawn }; VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .signalSemaphoreCount = 1, .pSignalSemaphores = &drawn };
+  if (!onto || !nsimg || (i = screen_sheet(direct)) < 0) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); return; }
+  sheet_under(i); vkCmdBlitImage(cb, img[I_SCREEN].i, VK_IMAGE_LAYOUT_GENERAL, sheet[i].i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c, VK_FILTER_NEAREST); sheet_over(i);
+  submit(VK_NULL_HANDLE, VK_NULL_HANDLE); drawn_at[i] = ++ndrawn; OK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE)); screen_show(i, direct, 1);      /* this comes after everything before it */
+}
+#endif
 
 /* south, north, west and east of where the map has roads; anywhere else the lights of a town are only scattered */
 static const float *streets(void)
@@ -809,7 +920,7 @@ static double eyes(double expo, double day, int show_)
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
   GFrame g; double t = now(), s, at[5]; V3 e, q; waits = grew = 0;
-  if (surf && (stale || !chain || sw != w || sh != h)) chain_new(w, h);
+  if (onto && (stale || !nsimg || sw != w || sh != h)) chain_new(w, h);
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
   fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
@@ -845,7 +956,7 @@ int rt_still(int w, int h, int show_) { if (!rt_on || lost) return 0; rt_scale =
 void rt_again(int w, int h)                                                  /* the same picture with other writing on it */
 {
   if (!rt_on || lost || !history) return;
-  if (surf && (stale || !chain || sw != w || sh != h)) chain_new(w, h);
+  if (onto && (stale || !nsimg || sw != w || sh != h)) chain_new(w, h);
   all_quiet(); begin(); send_over(); fr[fi].timed = 0; vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &fr[set_now].set, 0, NULL); step(P_SHOW, w, h, 0, 0); present();
 }
 void rt_read(uint32_t *out, int stride)                                      /* the last picture, back here */
