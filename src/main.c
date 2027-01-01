@@ -85,7 +85,7 @@ static void raw_key(int c, int dn) { char b[8]; if (c == 42 || c == 54) { boost 
 static void look(double dx, double dy) { double k = .14 * VAR(V_MOUSE); cmdf("orbit %g %g", dx * k, VAR(V_INVERT) ? dy * k : -dy * k); }      /* right is right and up is up */
 static void raw_move(int dx, int dy) { if (!drag || !dragged || drag == 4 || (drag == 1 && !cam.walk)) return; raw_at = moved_at = now(); look(dx, dy); }
 static void raw_stick(const double *s) { cmdf("stick %.3f %.3f %.3f %.3f %.3f", s[0], s[1], s[2], s[3], s[4]); }
-static const HidTo RAW = { raw_wants, raw_key, raw_move, raw_stick, cmd_key };
+static const HidTo RAW = { .wants = raw_wants, .key = raw_key, .move = raw_move, .stick = raw_stick, .button = cmd_key };
 static void raw(void) { if (focus && VAR(V_HIDRAW)) { hid_focus(1); hid_poll(); } }
 /* what is written over the picture changes by itself: the clock each second, and the mouse's cross, gone soon after it rests */
 static int pointing(void) { return VAR(V_POINTER) && !(drag && dragged) && now() - seen_at < 1.5; }

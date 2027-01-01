@@ -6,6 +6,9 @@
  *   - of the keys only those that move you are taken from here; what is typed always comes from the window
  *   - when the window does not hear of a key soon after we did, it was meant for someone else, and the keyboard is closed
  * With no permission to read them, or with hidraw 0, everything comes from the window as before.
+ *
+ * pathwire_drm has no window. It sets `all`, and then everything comes from here: each key, the mouse's buttons and its
+ * wheel. Its console stands in for the window: devices are open only while that is the one on the screen.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -27,14 +30,14 @@
 
 enum { KEYB = 1, MOUSE = 2, PAD = 4 };
 typedef struct { uint32_t use, last, app, bit; int32_t lo, hi; uint16_t count; uint8_t id, size, var, rel; } Field;   /* use: usage page << 16 | usage */
-struct HidDev { int fd, num, kinds, ids, nf; char name[96]; Field f[160]; uint8_t keys[32]; uint32_t btn; int hat, has; double ax[8]; struct HidDev *next; };
+struct HidDev { int fd, num, kinds, ids, nf, fine; char name[96]; Field f[160]; uint8_t keys[32]; uint32_t btn, click; int hat, has; double ax[8]; struct HidDev *next; };      /* fine: how many of its steps are one notch of the wheel */
 static HidDev *devs; static char seen[64][80];                               /* seen: looked at and of no use, by its name in /sys */
 
 /* ---- what a device's reports mean ---- */
 static int kind_of(uint32_t app) { return app == 0x10006 || app == 0x10007 ? KEYB : app == 0x10001 || app == 0x10002 ? MOUSE : app == 0x10004 || app == 0x10005 ? PAD : 0; }
 static int parse(HidDev *h, const uint8_t *d, int n)
 {
-  struct { uint32_t page, size, count; int32_t lo, hi; uint8_t id; } g = { 0 }, stack[8]; int sp = 0, i, k, nu = 0, depth = 0, at = -1, ranged = 0; uint32_t use[64], u0 = 0, u1 = 0, app = 0, bits[256] = { 0 };
+  struct { uint32_t page, size, count; int32_t lo, hi, most; uint8_t id; } g = { 0 }, stack[8]; int sp = 0, i, k, nu = 0, depth = 0, at = -1, ranged = 0; uint32_t use[64], u0 = 0, u1 = 0, app = 0, bits[256] = { 0 };
 #define USE(x) ((x) >> 31 ? g.page << 16 | ((x) & 0xffff) : (x))             /* short usages belong to the page in force */
   for (i = 0; i < n; ) {
     int b = d[i++], sz = (b & 3) == 3 ? 4 : b & 3, type = b >> 2 & 3, tag = b >> 4; uint32_t u = 0, w; int32_t s;
@@ -44,7 +47,7 @@ static int parse(HidDev *h, const uint8_t *d, int n)
     i += sz; s = sz == 1 ? (int8_t)u : sz == 2 ? (int16_t)u : (int32_t)u; w = sz == 4 ? u : 0x80000000u | u;
     if (type == 1) switch (tag) {
       case 0: g.page = u & 0x7fff; break; case 1: g.lo = s; break; case 2: g.hi = g.lo >= 0 && sz < 4 ? (int32_t)u : s; break;
-      case 7: g.size = u; break; case 8: g.id = u; h->ids = 1; break; case 9: g.count = u; break;
+      case 4: g.most = s; break; case 7: g.size = u; break; case 8: g.id = u; h->ids = 1; break; case 9: g.count = u; break;
       case 10: if (sp < 8) memcpy(&stack[sp++], &g, sizeof g); break; case 11: if (sp) memcpy(&g, &stack[--sp], sizeof g); break;
     } else if (type == 2) { if (tag == 0 && nu < 64) use[nu++] = w; if (tag == 1) { u0 = w; ranged = 1; } if (tag == 2) { u1 = w; ranged |= 2; } }
     else if (type == 0) {
@@ -60,6 +63,8 @@ static int parse(HidDev *h, const uint8_t *d, int n)
           }
           bits[g.id] += g.size * g.count;
         } else bits[g.id] += g.size * g.count;
+      } else if (tag == 11) {                                                /* a wheel with finer steps: the kernel has turned them on, so that many make a notch */
+        for (k = 0; k < nu; k++) if (USE(use[k]) == 0x10048 && g.most > 1 && g.most <= 1000 && !h->fine) h->fine = g.most;
       } else if (tag == 10) { if (u == 1 && at < 0) { app = USE(nu ? use[0] : 0); at = depth; } depth++; }
       else if (tag == 12 && depth) { if (--depth == at) { at = -1; app = 0; } }
       nu = ranged = 0; u0 = u1 = 0;
@@ -90,6 +95,7 @@ static double clock_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, 
 static void key(int c, int down)
 {
   if (!c || mine[c].down == down) return;
+  if (to.all) { mine[c].down = down; to.key(c, down); return; }
   if (down) { if (!to.wants || !to.wants(c)) return; mine[c].down = 1; mine[c].pressed = when; mine[c].turn = turn; to.key(c, 1); }
   else { mine[c].down = 0; mine[c].let = when; to.key(c, 0); }
 }
@@ -123,7 +129,7 @@ static void pad(HidDev *h, uint32_t btn, int hat)
 }
 static void report(HidDev *h, const uint8_t *r, int n)
 {
-  int id = 0, i, k, kb = 0, full = 0, dx = 0, dy = 0, pd = 0, hat = h->hat, w; uint8_t keys[32] = { 0 }; uint32_t btn = 0;
+  int id = 0, i, k, kb = 0, full = 0, dx = 0, dy = 0, dw = 0, ms = 0, pd = 0, hat = h->hat, w; uint8_t keys[32] = { 0 }; uint32_t btn = 0, click = 0;
   if (h->ids) { if (n < 1) return; id = *r++; n--; }
   for (i = 0; i < h->nf; i++) {
     const Field *f = &h->f[i]; int kd = kind_of(f->app), pg = f->use >> 16, us = f->use & 0xffff, v;
@@ -131,7 +137,8 @@ static void report(HidDev *h, const uint8_t *r, int n)
     if (kd == KEYB && pg == 7) {
       kb = 1; if (f->var) { if (value(f, r, 0) && us < 256) keys[us >> 3] |= 1 << (us & 7); continue; }
       for (k = 0; k < f->count; k++) { v = value(f, r, k); if (v < f->lo || v > f->hi) continue; v += us - f->lo; if (v == 1) full = 1; else if (v > 3 && v < 0xe8) keys[v >> 3] |= 1 << (v & 7); }
-    } else if (kd == MOUSE && pg == 1 && f->rel) { if (us == 0x30) dx += value(f, r, 0); if (us == 0x31) dy += value(f, r, 0); }
+    } else if (kd == MOUSE && pg == 1 && f->rel) { if (us == 0x30) dx += value(f, r, 0); if (us == 0x31) dy += value(f, r, 0); if (us == 0x38) dw += value(f, r, 0); }
+    else if (kd == MOUSE && pg == 9 && f->var) { ms = 1; if (value(f, r, 0) && us > 0 && us < 33) click |= 1u << (us - 1); }
     else if (kd == PAD && pg == 9) {
       pd = 1; if (f->var) { if (value(f, r, 0) && us > 0 && us < 33) btn |= 1u << (us - 1); continue; }
       for (k = 0; k < f->count; k++) { v = value(f, r, k); if (v < f->lo || v > f->hi) continue; v += us - f->lo; if (v > 0 && v < 33) btn |= 1u << (v - 1); }
@@ -141,12 +148,14 @@ static void report(HidDev *h, const uint8_t *r, int n)
       if (pg == 1 && us == 0x39) hat = v >= f->lo && v <= f->hi ? (v - f->lo) * 8 / (f->hi - f->lo + 1) : -1;
     }
   }
-  if (kb && !full) {                                                         /* too many keys at once says nothing of which. Let go first, then press */
+  if (kb && !full) {                                                         /* too many keys at once says nothing of which. Let go first, then press, shift and its like before the rest */
     int held = 0; for (i = 0xe0; i < 0xe8; i++) if (i != 0xe1 && i != 0xe5 && keys[i >> 3] >> (i & 7) & 1) held = 1;     /* control, alt, super: a shortcut, not for us */
-    for (w = 0; w < 2; w++) for (i = 0; i < 256; i++) { int was = h->keys[i >> 3] >> (i & 7) & 1, is = keys[i >> 3] >> (i & 7) & 1; if (was != is && is == w && !(w && (held || shut))) key(code_of(i), is); }
+    for (w = 0; w < 2; w++) for (k = 0; k < 256; k++) { int i = w ? (k + 0xe0) & 255 : k, was = h->keys[i >> 3] >> (i & 7) & 1, is = keys[i >> 3] >> (i & 7) & 1; if (was != is && is == w && !(w && !to.all && (held || shut))) key(code_of(i), is); }
     memcpy(h->keys, keys, sizeof keys);
   }
   if ((dx || dy) && to.move) to.move(dx, dy);
+  if (ms) { for (i = 0; i < 32; i++) if ((click ^ h->click) >> i & 1 && to.click) to.click(i + 1, click >> i & 1); h->click = click; }
+  if (dw && to.wheel) to.wheel((double)dw / (h->fine ? h->fine : 1));
   if (pd || hat != h->hat) pad(h, pd ? btn : h->btn, hat);
 }
 
@@ -162,6 +171,7 @@ static void drop(HidDev *h)
   HidDev **p; int i; for (p = &devs; *p && *p != h; p = &(*p)->next) ;
   if (*p) *p = h->next;
   for (i = 0; i < 256; i++) if (h->keys[i >> 3] >> (i & 7) & 1) key(code_of(i), 0);
+  for (i = 0; i < 32; i++) if (h->click >> i & 1 && to.click) to.click(i + 1, 0);
   pad(h, 0, -1); close(h->fd); free(h); sticks();
 }
 static int slurp(const char *p, void *b, int n) { int fd = open(p, O_RDONLY | O_CLOEXEC), k; if (fd < 0) return 0; k = read(fd, b, n); close(fd); return k > 0 ? k : 0; }
@@ -187,7 +197,8 @@ static void look(void)
     if (!n) continue;
     if (!parse(&t, desc, n)) { snprintf(seen[num], sizeof seen[num], "%s", key); continue; }
     if (shut && t.kinds & KEYB) continue;
-    snprintf(p, sizeof p, HID_DEV "/hidraw%d", num); if ((fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) { snprintf(seen[num], sizeof seen[num], "%s", key); continue; }
+    snprintf(p, sizeof p, HID_DEV "/hidraw%d", num); if ((fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) { if (to.all) continue;      /* just plugged in, it is a moment before udev says who may read it */
+      snprintf(seen[num], sizeof seen[num], "%s", key); continue; }
     if (!hid_attach(fd, num, name, desc, n)) close(fd);
   }
   closedir(d);
@@ -198,8 +209,9 @@ void hid_focus(int on)
   static double looked;
   when = clock_s();
   if (!on) { while (devs) drop(devs); looked = 0; memset(mine, 0, sizeof mine); memset(seen, 0, sizeof seen); return; }
-  if (when - looked > 2) { looked = when; look(); }                          /* plugged in since? */
+  if (when - looked > (to.all && !hid_keyboard() ? .25 : 2)) { looked = when; look(); }                          /* plugged in since? */
 }
+int hid_keyboard(void) { HidDev *h; for (h = devs; h; h = h->next) if (h->kinds & KEYB) return 1; return 0; }
 void hid_again(void) { shut = strikes = 0; }
 int hid_fds(struct pollfd *p, int n) { HidDev *h; int k = 0; for (h = devs; h && k < n; h = h->next) p[k++] = (struct pollfd){ h->fd, POLLIN, 0 }; return k; }
 void hid_poll(void)
@@ -212,6 +224,7 @@ void hid_poll(void)
     pads |= h->kinds & PAD;
   }
   if (pads) sticks();
+  if (to.all) return;
   for (i = 0; i < 256; i++) if (mine[i].pressed && when - mine[i].pressed > SOON && turn - mine[i].turn > 2) { lost = 1; mine[i].pressed = 0; }
   if (lost) {                                                                /* the window never heard of it, so it was not for us */
     strikes++; shut = 1; for (i = 0; i < 256; i++) if (mine[i].down) key(i, 0);
@@ -229,7 +242,8 @@ void hid_list(void (*say)(const char *, ...))
     if (!ok && *id && no < 16) { int i; char r[200]; snprintf(r, sizeof r, "KERNEL==\"hidraw*\", KERNELS==\"%s.*\", TAG+=\"uaccess\"", id); for (i = 0; i < no && strcmp(rules[i], r); i++) ; if (i == no) strcpy(rules[no++], r); if (t.kinds & KEYB) kbd = 1; }
   }
   if (d) closedir(d);
-  if (!any) say("no keyboard, mouse or gamepad on hidraw here; the window's own are used");
+  if (!any) say("no keyboard, mouse or gamepad on hidraw here%s", to.all ? "" : "; the window's own are used");
+  if (no && to.all) { say("to let yourself read them, run tools/permissions.sh"); return; }
   if (no) { int i; say("to let yourself read them, put these lines in /etc/udev/rules.d/70-pathwire.rules and plug them in again:"); for (i = 0; i < no; i++) say("  %s", rules[i]); }
   if (kbd) say("mind: with that, any program you run can read what is typed on that keyboard. Leave its line out and its keys come from the window as they do now");
 }

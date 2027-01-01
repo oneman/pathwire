@@ -126,6 +126,8 @@ static void h_key(int c, int d) { sprintf(heard + strlen(heard), "%c%d ", d ? '+
 static void h_move(int x, int y) { sprintf(heard + strlen(heard), "m%d,%d ", x, y); }
 static void h_stick(const double *v) { sprintf(heard + strlen(heard), "s%.2f,%.2f,%.2f,%.2f,%.2f ", v[0], v[1], v[2], v[3], v[4]); }
 static void h_button(const char *b, int d) { sprintf(heard + strlen(heard), "%c%s ", d ? '+' : '-', b); }
+static void h_click(int b, int d) { sprintf(heard + strlen(heard), "%cb%d ", d ? '+' : '-', b); }
+static void h_wheel(double v) { sprintf(heard + strlen(heard), "w%.3g ", v); }
 static void hears(int fd, const char *what, const char *hex, const char *want)
 {
   unsigned char b[64]; int k = 0, u, m; const char *h = hex; *heard = 0;
@@ -142,11 +144,11 @@ static int plug(const char *hex)
 }
 static void devices(void)
 {
-  static const HidTo T = { h_wants, h_key, h_move, h_stick, h_button }; int k, m, p;
+  static const HidTo T = { .wants = h_wants, .key = h_key, .move = h_move, .stick = h_stick, .button = h_button }; int k, m, p;
   hid_start(&T);
   /* the keyboard and mouse of the HID specification's own examples, the mouse made 16 bit with a report number as gaming mice are */
   k = plug("05 01 09 06 a1 01 05 07 19 e0 29 e7 15 00 25 01 75 01 95 08 81 02 95 01 75 08 81 01 95 05 75 01 05 08 19 01 29 05 91 02 95 01 75 03 91 01 95 06 75 08 15 00 25 65 05 07 19 00 29 65 81 00 c0");
-  hears(k, "keyboard: w down", "00 00 1a 00 00 00 00 00", "+17"); hears(k, "  shift and d as well", "02 00 1a 07 00 00 00 00", "+32 +42"); hears(k, "  too many keys to tell", "02 00 01 01 01 01 01 01", "");
+  hears(k, "keyboard: w down", "00 00 1a 00 00 00 00 00", "+17"); hears(k, "  shift and d as well", "02 00 1a 07 00 00 00 00", "+42 +32"); hears(k, "  too many keys to tell", "02 00 01 01 01 01 01 01", "");
   hears(k, "  w let go", "02 00 07 00 00 00 00 00", "-17"); hears(k, "  all let go", "00 00 00 00 00 00 00 00", "-32 -42");
   hears(k, "  x is not ours", "00 00 1b 00 00 00 00 00", ""); hears(k, "  super and w is a shortcut", "08 00 1a 00 00 00 00 00", ""); hears(k, "  nothing", "00 00 00 00 00 00 00 00", "");
   m = plug("05 01 09 02 a1 01 85 02 09 01 a1 00 05 09 19 01 29 05 15 00 25 01 95 05 75 01 81 02 95 01 75 03 81 01 05 01 09 30 09 31 16 01 80 26 ff 7f 75 10 95 02 81 06 09 38 15 81 25 7f 75 08 95 01 81 06 c0 c0");
@@ -157,6 +159,13 @@ static void devices(void)
   hears(p, "  second button, hat up and right", "01 80 80 80 80 21 00 00 00 00", "+pad2 +padup +padright s0.00,0.00,0.00,0.00,0.00"); hears(p, "  let go", "01 80 80 80 80 08 00 00 00 00", "-pad2 -padup -padright");
   hears(k, "w down again", "00 00 1a 00 00 00 00 00", "+17"); hears(p, "  and the stick to the left", "01 00 80 80 80 08 00 00 00 00", "s-1.00,0.00,0.00,0.00,0.00");
   *heard = 0; hid_focus(0); n++; { int ok = strstr(heard, "-17") && strstr(heard, "s0.00,0.00"); bad += !ok; printf("%s %-58s %s\n", ok ? "ok  " : "FAIL", "the window loses the keyboard: all is let go", heard); }
+  /* as pathwire_drm has it, with no window: every key, the buttons and the wheel, which here has 8 steps to a notch */
+  { static const HidTo A = { .key = h_key, .move = h_move, .click = h_click, .wheel = h_wheel, .all = 1 }; hid_start(&A); }
+  k = plug("05 01 09 06 a1 01 05 07 19 e0 29 e7 15 00 25 01 75 01 95 08 81 02 95 01 75 08 81 01 95 06 75 08 15 00 25 65 05 07 19 00 29 65 81 00 c0");
+  hears(k, "no window: x is ours too, and control", "01 00 1b 00 00 00 00 00", "+29 +45"); hears(k, "  let go", "00 00 00 00 00 00 00 00", "-45 -29");
+  m = plug("05 01 09 02 a1 01 09 01 a1 00 05 09 19 01 29 03 15 00 25 01 95 03 75 01 81 02 95 01 75 05 81 01 05 01 09 30 09 31 15 81 25 7f 75 08 95 02 81 06 a1 02 09 48 15 00 25 01 35 01 45 08 75 02 95 01 a4 b1 02 b4 35 00 45 00 75 06 b1 03 09 38 15 81 25 7f 75 08 95 01 81 06 c0 c0 c0");
+  hears(m, "  mouse: left button and a move", "01 05 00 00", "m5,0 +b1"); hears(m, "  held, and the wheel half a notch", "01 00 00 04", "w0.5"); hears(m, "  let go, right one down, wheel back a notch", "02 00 00 f8", "-b1 +b2 w-1");
+  *heard = 0; hid_focus(0); n++; { int ok = !strcmp(heard, "-b2 "); bad += !ok; printf("%s %-58s %s\n", ok ? "ok  " : "FAIL", "  another console: the button is let go", heard); }
 }
 
 int main(void)

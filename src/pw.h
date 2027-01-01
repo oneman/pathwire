@@ -214,6 +214,15 @@ uint32_t *rt_over(int w, int h);                         /* clear glass to write
 void rt_stop(void);
 extern int *over_lo, *over_hi;                           /* what has been written on in each row of it, NULL for none */
 
+/* ---- pathwire_drm.c: the screen itself and no window. This is between it and rt.c, when that is built with PW_DRM ---- */
+enum { SHEETS = 3 };                                     /* one on the screen, one about to be, one being drawn */
+int  screen_layouts(uint64_t *mod, int room);            /* the ways (DRM format modifiers) a picture can lie in the card's memory and the screen can still read it. 0: none, copy it */
+int  screen_offer(int i, int w, int h, int fd, uint32_t off, uint32_t pitch, uint64_t mod);      /* picture i, as a dma-buf, which is the screen's to close. 0: it will not do */
+int  screen_sheet(int direct);                           /* one that is not in use; waits for it. -1: there will be none */
+void screen_show(int i, int direct, int card);           /* it is next. card: when rt_done says that it is finished */
+void screen_quiet(void);                                 /* wait until nothing is on its way to the screen */
+int  rt_done(int i, const uint32_t **px);
+
 /* ---- touch.c: what lies on what ---- */
 int  ent_top(const Ent *e, double lat, double lon, double want, double *h, V3 *n);    /* how high the top of e is there, or whichever surface is nearest to want, m above the sea, and which way it faces; 0 = it is not there */
 int  roof_top(double lat, double lon, double *h);                        /* the same for the plain buildings */
