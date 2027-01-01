@@ -388,17 +388,17 @@ static void said(const char *f, ...) { va_list a; printf("  "); va_start(a, f); 
 /* --check: everything but taking the screen, and what came of it. It can be run anywhere, also beside a desktop */
 static int check(int rt)
 {
-  int bad = 0, i, n; char b[80]; double t;
-  if (!find_screen(1)) bad = 1; else printf("           %s is the one that is used; --screen NAME for another\n", scr.name);
+  int bad = 0, i, n; char b[80]; double t; const int there = find_screen(1);
+  if (!there) bad = 1; else printf("           %s is the one that is used; --screen NAME for another\n", scr.name);
   puts("devices"); hid_start(&HID); hid_focus(1); hid_list(said); if (!hid_keyboard()) { puts("           no keyboard that may be read, so it will not start: run tools/permissions.sh"); bad = 1; } hid_focus(0);
   if (console()) puts("console    this is one, so pathwire_drm can start here"); else puts("console    this is a window or a login from afar. Go to a console to start it: Ctrl Alt F3, and log in");
-  if (bad) return 1;
+  if (!there) return 1;
   checking = 1; win_w = scr.mode.hdisplay; win_h = scr.mode.vdisplay; if (!start_showing()) return 1;
   if (rt >= 0 && rt_start(&scr, 0, rt) && rt_ready(1) > 0) {
     for (t = now(), n = 0; n < 60 && (n < 4 || now() - t < 3) && !rt_lost(); n++) { uint32_t *o = rt_over(win_w, win_h); view_set(win_w, win_h); if (o) writing(o, n); rt_frame(win_w, win_h, 2, 4, 1); }
-    screen_quiet(); printf("picture    %dx%d, %s, ray traced on %s: %d of %d pictures arrived, %.1f ms each on the card\n", win_w, win_h, how_shown(b), rt_name, shown, n, rt_ms); bad = shown < n || rt_lost(); rt_stop();
+    screen_quiet(); printf("picture    %dx%d, %s, ray traced on %s: %d of %d pictures arrived, %.1f ms each on the card\n", win_w, win_h, how_shown(b), rt_name, shown, n, rt_ms); if (shown < n || rt_lost()) { puts("           which is not all of them"); bad = 1; } rt_stop();
   } else { i = screen_sheet(0); screen_show(i, 0, 0); screen_quiet(); printf("picture    %dx%d, drawn by the processor and copied to the screen\n", win_w, win_h); }
-  leave(); puts(bad ? "           that is not right" : "all is well"); return bad;
+  leave(); puts(bad ? "not ready: see above" : "all is well"); return bad;
 }
 
 static void usage(void)
