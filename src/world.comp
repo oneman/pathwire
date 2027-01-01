@@ -48,7 +48,7 @@ layout(binding = 0, scalar) uniform FB {
   uint frame, n; int mesh; vec4 town; float swell;
 } F;
 layout(binding = 1) uniform accelerationStructureEXT world;
-layout(binding = 2) buffer CB { uint holes, sea, pad[14]; } count;
+layout(binding = 2) buffer CB { uint holes, sea, looked, light, pad[12]; } count;
 layout(binding = 3) uniform sampler2D sunLut;
 layout(binding = 4) uniform sampler2D manyLut;
 layout(binding = 5) uniform sampler2D skyLut;
@@ -515,7 +515,7 @@ void object(inout Surf s, Hit h, vec3 d) {
   case 14: if (f == 2 || f == 3) { vec4 w = sash(c, a, b, p.s.x * e.sc.x, p.s.z * e.sc.z, fp, p.p.x + 3. * p.p.y + 7. * p.p.z); s.alb = w.rgb; if (w.a > 0.) { s.f0 = vec3(.05 * w.a); s.rough = .02; } } break;
   case 15: s.alb = c * max(.2, 1. + .8 * grit(A_, B_, max(fp, .03))); break;
   case 6: s.f0 = vec3(.05); s.rough = .01; s.alb = c * .4; break;
-  case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
+  case 5: { bool g_ = !(e.sc.x * p.s.x > e.sc.z * p.s.z || f > 3 && f != 6); double u = g_ ? B_ : A_, v = g_ ? A_ : B_; s.alb = c * (1. + .28 * (vnoise(u * 3.0lf, v * 90.0lf + double(3. * vnoise(u * 2.0lf, v * 9.0lf))) - .5) + .10 * (vnoise(u * 14.0lf, v * 420.0lf) - .5)); break; }
   case 11: if (fp < .4) { float u = fract((a + b) / 2.4), v = fract((a - b) / 2.4); if (!(u < .12 || v < .12)) s.alb = c * .42; } else s.alb = c * .55; break;
   case 0: s.f0 = vec3(.04); s.rough = .18; break;
   case 10: break;
@@ -559,10 +559,10 @@ void bridge(inout Surf s, Hit h, vec3 d) {
 }
 
 void tree(inout Surf s, Hit h, vec3 d) {
-  int kind = int(h.id & 7); Cells CC = Cells(F.trees); Cell c = CC.v[kind]; bool leaf = U32(c.tris).v[h.prim] != 0u; float q = float(h.id >> 3) / 1048575., q2 = fract(q * 97.3);
+  int kind = int(h.id & 7); Cells CC = Cells(F.trees); Cell c = CC.v[h.id & 15]; uint piece = U32(c.tris).v[h.prim]; bool leaf = piece != 0u, near = (h.id & 8) != 0; float q = float(h.id >> 4) / 1048575., q2 = fract(q * 97.3);
   vec3 v0 = vert(c.verts, 3 * h.prim), v1 = vert(c.verts, 3 * h.prim + 1), v2 = vert(c.verts, 3 * h.prim + 2), o = v0 * (1. - h.b.x - h.b.y) + v1 * h.b.x + v2 * h.b.y, g = cross(v1 - v0, v2 - v0), k = vec3(0, 0, kind == 6 ? .1 : kind > 2 ? .62 : .55); mat3 m = mat3(h.m);
-  s.up = normalize(m[2]); s.n = normalize(m * g); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((h.id >> 3) & 0x3fff); s.lift = .02 + s.fp * .3;
-  if (leaf) { s.n = normalize(s.n * .55 + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = kind == 6 ? mix(vec3(.062, .100, .038), vec3(.128, .146, .056), q2) : kind > 2 ? mix(vec3(.044, .080, .030), vec3(.072, .108, .038), q2) : mix(vec3(.065, .118, .028), vec3(.145, .165, .042), q * q2); s.alb *= .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .55; s.g = s.up; }
+  s.up = normalize(m[2]); s.n = normalize(m * g); if (dot(s.n, d) > 0.) s.n = -s.n; s.id = 16 + ((h.id >> 4) & 0x3fff); s.lift = .02 + s.fp * .3;
+  if (leaf) { s.n = normalize(s.n * (near ? .35 : .55) + normalize(m * ((o - k) * vec3(1, 1, .8)))); s.alb = kind == 6 ? mix(vec3(.062, .100, .038), vec3(.128, .146, .056), q2) : kind > 2 ? mix(vec3(.044, .080, .030), vec3(.072, .108, .038), q2) : mix(vec3(.065, .118, .028), vec3(.145, .165, .042), q * q2); s.alb *= near ? (.8 + .4 * hash2(piece, uint(h.id))) * (.8 + .4 * hash2(uint(h.prim >> 1), 7u)) : .75 + .5 * hash2(uint(h.prim >> 1), uint(h.id)); s.thin = .55; s.g = s.up; }
   else s.alb = vec3(.115, .088, .064) * (.8 + .4 * q);
 }
 
@@ -749,6 +749,7 @@ void main() {
   vec2 q = (vec2(p) + .5) * vec2(F.size) / vec2(F.out_); vec3 c = texelFetch(taaS, p, 0).rgb; c = c / max(1. - lum(c), .005);
   if (F.size == F.out_ && F.n >= 8u && !(F.sea > 0. && live(clamp(ivec2(q), ivec2(0), F.size - 1)))) { vec4 s = imageLoad(sum, p); c = mix(c, s.rgb / s.a, smoothstep(8., 96., float(F.n))); }
   if (imageLoad(gZ, clamp(ivec2(q), ivec2(0), F.size - 1)).x >= FAR) { vec2 a = (q - F.k.zw) / F.k.xy; c += star(normalize(F.f + F.r * a.x - F.u * a.y)) * max(1. - lum(c) * 60., 0.) * vec3(1, 1, 1.06); }
+  if (((p.x | p.y) & 15) == 0) { atomicAdd(count.looked, 1u); atomicAdd(count.light, uint(clamp(log2(lum(c) + 1e-6) + 20., 0., 40.) * 64.)); }      // how bright it is, for eyes() in rt.c
   c = pow(film(c * F.expo), vec3(1. / 2.2)); c += (hash2(uint(p.x), uint(p.y)) - .5) / 255.;
   uint v = U32(F.over).v[p.y * F.out_.x + p.x]; if (v != 0u) c = c * (1. - float(v >> 24) / 255.) + vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.;
   imageStore(screen, p, vec4(c, 1));

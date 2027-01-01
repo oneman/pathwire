@@ -492,7 +492,8 @@ static void find_objects(void)
 /* ------------------------------------------------------------------ trees: a few kinds, stood all over */
 typedef struct { int ix, iy, used, n, seen, live; V3 mid; float (*m)[13]; Tree *t; } Wood;    /* m: 3 x 4 for each, from the middle; then what it is */
 #define NWOOD 4096
-static Wood *wood[NWOOD]; static Wood *woods[MAXSLOT], *grow[MAXSLOT]; static int nwoods, ngrow, nwood; static Mesh kinds[7]; static Mem m_kinds; static int wood_ents;
+#define NEAR_TREE 110.                                                        /* metres: nearer than this a tree has every leaf */
+static Wood *wood[NWOOD]; static Wood *woods[MAXSLOT], *grow[MAXSLOT]; static int nwoods, ngrow, nwood; static Mesh kinds[15]; static Mem m_kinds; static int wood_ents;
 static int touches(const Ent *e, V3 p, const Tree *t)                        /* trees=close: they may stand anywhere in its circle but on it. p: from its place to the tree's foot */
 {
   double x = vdot(p, e->bx), y = vdot(p, e->by), z = vdot(p, e->bz); int k;
@@ -511,7 +512,7 @@ static void grow_job(int k, int th)
     const Tree *t = &w->t[i]; double h = ground(t->lat, t->lon, d * 111000 / M), c = cos(t->turn), s = sin(t->turn); V3 p = ecef(t->lat, t->lon, h); Enu f = enu_at(t->lat, t->lon); float *m = w->m[w->live]; V3 X, Y, o = vsub(p, w->mid);
     for (j = 0; j < nents; j++) { const Ent *e = &ents[j]; double r = fmax(e->clear, defs[e->def].npart ? e->r + t->r : 0); V3 q; if (r <= 0 || e->hide) continue; q = vsub(vadd(fix_d(&e->fix), e->mid), p); if (vdot(q, q) < r * r && !(e->close && vdot(q, q) >= e->clear * e->clear && !touches(e, vsub(p, fix_d(&e->fix)), t))) break; } if (j < nents) continue;
     X = vmul(vadd(vmul(f.e, c), vmul(f.n, s)), t->h); Y = vmul(vadd(vmul(f.e, -s), vmul(f.n, c)), t->h);
-    m[0] = X.x; m[1] = Y.x; m[2] = f.u.x * t->h; m[3] = o.x; m[4] = X.y; m[5] = Y.y; m[6] = f.u.y * t->h; m[7] = o.y; m[8] = X.z; m[9] = Y.z; m[10] = f.u.z * t->h; m[11] = o.z; { uint32_t id = t->kind | (uint32_t)(hash2(lround(t->lat * 1e6), lround(t->lon * 1e6)) * 0xfffff) << 3; memcpy(&m[12], &id, 4); } w->live++;
+    m[0] = X.x; m[1] = Y.x; m[2] = f.u.x * t->h; m[3] = o.x; m[4] = X.y; m[5] = Y.y; m[6] = f.u.y * t->h; m[7] = o.y; m[8] = X.z; m[9] = Y.z; m[10] = f.u.z * t->h; m[11] = o.z; { uint32_t id = t->kind | (uint32_t)(hash2(lround(t->lat * 1e6), lround(t->lon * 1e6)) * 0xfffff) << 4; memcpy(&m[12], &id, 4); } w->live++;
   }
   w->used = 1;
 }
@@ -520,7 +521,7 @@ static void find_woods(void)
 {
   int i, k, n, again = wood_ents != ents_version; Wood *w; nwoods = ngrow = 0; if (!VAR(V_TREES)) return;
   if (!kinds[0].ntri) {
-    GCell g[7]; trees_start(); for (k = 0; k < 7; k++) { Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
+    GCell g[15]; trees_start(); memset(g, 0, sizeof g); for (k = 0; k < 15; k++) { if (k == 7) continue; Mesh *s = &kinds[k]; float (*v)[3]; uint32_t *t; Job j; VkAccelerationStructureBuildSizesInfoKHR z; VkDeviceSize nv; s->ntri = n = tree_mesh(k, &v, &t); nv = (n * 36 + 255) & ~255; tri_geo(&j, 1, 3 * n, 0, n); z = geo_size(&j); if (!mem_new(&s->m, nv + z.accelerationStructureSize + 256 + n * 4)) return;
       g[k].verts = MEM_AT(s->m); g[k].tris = g[k].verts + nv + ((z.accelerationStructureSize + 255) & ~(VkDeviceSize)255); send(MEM_BUF(s->m), s->m.off, v, n * 36); send(MEM_BUF(s->m), s->m.off + (g[k].tris - g[k].verts), t, n * 4); tri_geo(&j, g[k].verts, 3 * n, 0, n); s->addr = tree_new(&j, &z, MEM_BUF(s->m), s->m.off + nv, &s->as); } put(&m_kinds, g, sizeof g); }
   if (nwood > NWOOD / 2) {                                                   /* those not seen for longest go. The others stay: to grow them all again in one frame is a hitch */
     static Wood *keep[NWOOD]; int age[2] = { 600, 2 }, m = 0; for (k = 0; k < 2; k++) { for (m = i = 0; i < NWOOD; i++) m += wood[i] && frame - wood[i]->seen <= age[k]; if (m < NWOOD / 3) break; }
@@ -767,7 +768,7 @@ static void find_all(void)                                                   /* 
   if (VAR(V_BLOCKS)) for (i = 0; i < nstreet; i++) { V3 o = vsub(street[i].mid, view.eyed); if (vlen(o) < 2e6) INST(v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1), o, i, 4, 3, street[i].addr); }
   if (VAR(V_ROADS)) for (i = 0; i < nspan; i++) { V3 o = vsub(span[i].mid, view.eyed); if (vlen(o) - span[i].r < 1.25 * UP * view.fy * (view.h ? (double)win_h / view.h : 1)) INST(v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1), o, i, 4, 5, span[i].addr); }
   for (i = 0; i < nwoods; i++) { const Wood *o = woods[i]; V3 q = vsub(o->mid, view.eyed); for (k = 0; k < o->live; k++) { VkAccelerationStructureInstanceKHR z_; const float *m = o->m[k]; uint32_t id; V3 a = v3(q.x + m[3], q.y + m[7], q.z + m[11]), z = v3(m[2], m[6], m[10]); double l = vdot(z, z), u = clampd(-vdot(a, z) / l, .2, 1), g; V3 b = vmad(a, z, u); if ((g = vdot(b, b)) < l * .16 && g < 400) continue;      /* not one the eye is in, or nearly */
-    memcpy(&id, m + 12, 4); memcpy(z_.transform.matrix, m, 48); z_.transform.matrix[0][3] = a.x; z_.transform.matrix[1][3] = a.y; z_.transform.matrix[2][3] = a.z; z_.instanceCustomIndex = id; z_.mask = 8; z_.instanceShaderBindingTableRecordOffset = 4; z_.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR; z_.accelerationStructureReference = kinds[id & 7].addr; in[n++] = z_; } }
+    memcpy(&id, m + 12, 4); if (g < NEAR_TREE * NEAR_TREE) id |= 8; memcpy(z_.transform.matrix, m, 48); z_.transform.matrix[0][3] = a.x; z_.transform.matrix[1][3] = a.y; z_.transform.matrix[2][3] = a.z; z_.instanceCustomIndex = id; z_.mask = 8; z_.instanceShaderBindingTableRecordOffset = 4; z_.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR; z_.accelerationStructureReference = kinds[id & 15].addr; in[n++] = z_; } }
   build_now(); memset(&j, 0, sizeof j); j.g = (VkAccelerationStructureGeometryKHR){ .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR, .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR, .geometry.instances = { .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, .data.deviceAddress = fr[fi].ins.addr } };
   j.b = (VkAccelerationStructureBuildGeometryInfoKHR){ .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR, .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR, .geometryCount = 1 }; j.r.primitiveCount = n;
   if (n > top_n || !top) { j.r.primitiveCount = top_n = 2 * n + 256; z = geo_size(&j); later(&m_top, &top); if (!mem_new(&m_top, z.accelerationStructureSize)) return; tree_new(&j, &z, MEM_BUF(m_top), m_top.off, &top); jobs[njob - 1].r.primitiveCount = n; }
@@ -794,6 +795,16 @@ static const float *streets(void)
   b[0] = b[2] = 1e9; b[1] = b[3] = -1e9; for (n = nlines, i = 0; i < n; i++) if (lines[i].cls < 6) { b[0] = fmin(b[0], lines[i].la0); b[1] = fmax(b[1], lines[i].la1); b[2] = fmin(b[2], lines[i].lo0); b[3] = fmax(b[3], lines[i].lo1); }
   return b;
 }
+static double look_; static uint32_t looked_;                                /* how bright the last picture was, the average of log 2, and how many pixels say so */
+#define DIM (-4.)                                                            /* as bright as it has to be on the screen before eyes open wider */
+/* eyes get used to the dark: indoors by day, and a little in the shade of a wood, the picture gets brighter, by up to 32 times, in a second or two,
+   and back in less. Nothing changes in the open, at night or from high up */
+static double eyes(double expo, double day, int show_)
+{
+  static double open_, was; double t = now() * 1e-3, dt = clampd(t - was, 0, .1), want = looked_ < 1 ? open_ : clampd(DIM - look_ - log2(expo), 0, 5) * day * (1 - clampd(view.eyealt / 2000 - 1, 0, 1)); was = t;
+  if (getenv("PW_STEPS")) fprintf(stderr, "eyes: %.2f stops, want %.2f\n", look_ + log2(expo), want);
+  open_ += (want - open_) * (show_ ? 1 - exp(-dt / (want > open_ ? .8 : .3)) : 1); return exp2(open_);
+}
 /* w x h of window from rw x rh worked out. n: how many frames the eye has been still */
 static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
 {
@@ -802,7 +813,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   if (!sized(w, h)) return;
   if (recording) { submit(VK_NULL_HANDLE, VK_NULL_HANDLE); wait_frame(fi); }
   fi ^= 1; begin(); set_now = fi; tick++; at[0] = now(); sweep(); at[1] = now();
-  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; holes_ = *(uint32_t *)fr[fi].holes.p; sea_ = ((uint32_t *)fr[fi].holes.p)[1]; }
+  if (fr[fi].timed) { uint64_t v[2]; if (vkGetQueryPoolResults(dev, times, 2 * fi, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) rt_ms = (v[1] - v[0]) * (double)ns_tick * 1e-6; { const uint32_t *c = (uint32_t *)fr[fi].holes.p; holes_ = c[0]; sea_ = c[1]; looked_ = c[2]; if (looked_) look_ = c[3] / 64. / looked_ - 20; } }
   view_set(rw, rh); if (n == 0 || pending) { find_ground(ms); at[2] = now(); find_woods(); } else at[2] = now(); at[3] = now(); find_objects(); find_buildings(); find_bridges(); find_all(); at[4] = now();
   memset(&g, 0, sizeof g); g.layers = MEM_AT(m_layers); g.patches = MEM_AT(m_patches); g.parts = MEM_AT(m_parts); g.ents = MEM_AT(m_ents); g.cells = m_cells.chunk ? MEM_AT(m_cells) : 0; g.blocks = m_blocks.chunk ? MEM_AT(m_blocks) : 0; g.text = MEM_AT(m_text); g.font = MEM_AT(m_font); g.blue = MEM_AT(m_blue); g.over = over.addr; g.trees = m_kinds.chunk ? MEM_AT(m_kinds) : 0; g.slabs = m_slabs.chunk ? MEM_AT(m_slabs) : 0; g.spans = m_spans.chunk ? MEM_AT(m_spans) : 0;
   g.grid_lat = grid_lat; g.grid_lon = grid_lon; g.grid_ky = m_per_lat(grid_lat); g.grid_kx = m_per_lon(grid_lat); f3(g.r, view.r); f3(g.u, view.u); f3(g.f, view.f); g.k[0] = view.fx; g.k[1] = view.fy; g.k[2] = view.cx; g.k[3] = view.cy; g.size[0] = rw; g.size[1] = rh; g.out[0] = w; g.out[1] = h;
@@ -813,7 +824,7 @@ static void frame_(int w, int h, int rw, int rh, int n, double ms, int show_)
   g.eyealt = view.eyealt; g.near = view.near; g.air = VAR(V_AIR); g.relief = VAR(V_RELIEF); g.bright = VAR(V_FULLBRIGHT) != 0; g.shadow = VAR(V_SHADOW) != 0; g.roads = VAR(V_ROADS) != 0; g.grid = VAR(V_GRID); g.wire = VAR(V_WIRE) != 0; g.still = history ? n : -1; g.swell = VAR(V_SWELL);
   g.sea = show_ && VAR(V_SEA) > 0 ? sea_time : -sea_time;
   g.frame = frames; g.n = history ? n : 0; g.mesh = M; memcpy(g.town, streets(), sizeof g.town);
-  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); (void)s; }
+  s = sin(view.sunel * RAD); { double d = clampd((view.sunel + 8) / 12, 0, 1); d = d * d * (3 - 2 * d); g.moon = 1 - d; g.expo = (2.7 + 3.0 * (1 - clampd((view.sunel + 4) / 14, 0, 1))) * (1 - (.42 + .16 * clampd(view.sunel / 30, 0, 1)) * clampd(log10(fmax(view.eyealt, 1) / 2e4) / 1.7, 0, 1)); g.expo *= eyes(g.expo, d, show_); (void)s; }
   memcpy(fr[fi].uni.p, &g, sizeof g); last_ = g; mpf_set(last_eye.x, view.eye.x); mpf_set(last_eye.y, view.eye.y); mpf_set(last_eye.z, view.eye.z); history = 1; frames++;
   if (getenv("PW_STEPS")) { fprintf(stderr, "cpu %.1f\n", now() - t); double q0 = now(); flush(); fprintf(stderr, "builds %.1f, %d patches\n", now() - q0, nshow); }
   send_over(); wall_(); vkCmdResetQueryPool(cb, times, 2 * fi, 2); vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, 2 * fi); vkCmdFillBuffer(cb, fr[fi].holes.b, 0, 64, 0); wall_();

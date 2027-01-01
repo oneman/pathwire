@@ -82,7 +82,8 @@ void clearings(const float *seg, int n, double mx, double my, int m, unsigned ch
   }
 }
 
-/* ---- one tree, a metre high: a trunk, and leaves as a few hundred small flat pieces ---- */
+/* ---- one tree, a metre high: a trunk, and leaves as a few hundred small flat pieces, or near by each piece as the leaves or needles it stands for ---- */
+static int near_, clump_; static double size_;                               /* how long one leaf is */
 static float (*tv)[3]; static uint32_t *ti; static int tn, tc;
 static void out(V3 a, V3 b, V3 c, uint32_t info) { V3 v[3] = { a, b, c }; int i; if (tn == tc) { tc = tc ? 2 * tc : 4096; tv = realloc(tv, tc * 36); ti = realloc(ti, tc * 4); } for (i = 0; i < 3; i++) { tv[3 * tn + i][0] = v[i].x; tv[3 * tn + i][1] = v[i].y; tv[3 * tn + i][2] = v[i].z; } ti[tn++] = info; }
 static float rnd(int *s) { ++*s; return h2(*s, 77, 4); }
@@ -91,14 +92,31 @@ static void limb(V3 a, V3 b, double ra, double rb, int n)
   V3 d = vnorm(vsub(b, a)), u = vnorm(vcross(d, fabs(d.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))), w = vcross(d, u); int i;
   for (i = 0; i < n; i++) { double p = 2 * PI * i / n, q = 2 * PI * (i + 1) / n; V3 e = vadd(vmul(u, cos(p)), vmul(w, sin(p))), f = vadd(vmul(u, cos(q)), vmul(w, sin(q))), a0 = vmad(a, e, ra), a1 = vmad(a, f, ra), b0 = vmad(b, e, rb), b1 = vmad(b, f, rb); out(a0, a1, b1, 0); out(a0, b1, b0, 0); }
 }
+static void sprig(V3 c, V3 outw, double r, int *s, int kind)                 /* one clump of them near by: leaves folded along the middle, or bundles of needles */
+{
+  int i, k, n = kind == 6 ? 12 : 32; uint32_t info = 1 + 2 * clump_;
+  if (kind > 2 && kind < 6) {                                                /* a twig's end is a brush of needles, all from about one spot */
+    for (k = 0; k < 8; k++) {
+      V3 o = vmad(c, v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5), 1.7 * r), ax = vnorm(vadd(vadd(outw, v3(0, 0, .5)), v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5)));
+      for (i = 0; i < 15; i++) { V3 d = vnorm(vadd(vmul(v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5), 2.4), ax)), w = vnorm(vcross(d, v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5))); double l = size_ * (.75 + .5 * rnd(s)); V3 p = vmad(o, ax, -.3 * l + .5 * l * rnd(s)); out(vmad(p, w, -l * .045), vmad(p, w, l * .045), vmad(p, d, l), info); }
+    }
+    return;
+  }
+  for (i = 0; i < n; i++) {
+    V3 o = v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5), p = vmad(vmad(c, o, 2 * r), outw, r * .3 * rnd(s)), d, u, w; double l = size_ * (.7 + .6 * rnd(s));
+    d = vnorm(vadd(v3(rnd(s) - .5, rnd(s) - .5, -.35 * rnd(s)), vmul(outw, .5))); u = vnorm(vadd(vadd(outw, v3(0, 0, .8)), vmul(v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .5), 1.6))); w = vnorm(vcross(d, u)); u = vcross(w, d);
+    { V3 m = vmad(p, d, l * .42), e = vmad(p, d, l); out(p, vmad(vmad(m, w, l * .31), u, l * .10), e, info); out(p, e, vmad(vmad(m, w, -l * .31), u, l * .10), info); }
+  }
+}
 static void leaf(V3 c, V3 outw, double r, int *s)                            /* a clump: a bent diamond facing roughly outward */
 {
+  if (near_ >= 0) { static int q; double a = rnd(s) + rnd(s) + rnd(s) + rnd(s) + rnd(s); (void)a; q = *s * 7919; clump_++; sprig(c, outw, r, &q, near_); return; }      /* as many steps through the same row of numbers, so that the tree is the same one */
   V3 n = vnorm(vadd(outw, vmul(v3(rnd(s) - .5, rnd(s) - .5, rnd(s) - .3), 1.5))), u = vnorm(vcross(n, fabs(n.z) < .9 ? v3(0, 0, 1) : v3(1, 0, 0))), w = vcross(n, u); double a = 2 * PI * rnd(s), k = .6 + .5 * rnd(s); V3 e = vadd(vmul(u, cos(a)), vmul(w, sin(a))), f = vcross(n, e), p = vmad(c, e, r), q = vmad(vmad(c, f, r * k), n, r * .25), z = vmad(c, e, -r), y = vmad(vmad(c, f, -r * k), n, r * .25);
   out(p, q, z, 1); out(p, z, y, 1);
 }
-int tree_mesh(int kind, float (**v)[3], uint32_t **info)                     /* 0 1 2 broad, 3 4 5 pine, 6 a few bushes together; returns how many triangles */
+int tree_mesh(int kind, float (**v)[3], uint32_t **info)                     /* 0 1 2 broad, 3 4 5 pine, 6 a few bushes together; and 8 more for near by. Returns how many triangles */
 {
-  int s = 100 + kind * 1000, i, j, k; tn = 0;
+  int s, i, j, k; tn = 0; near_ = kind > 7 ? kind & 7 : -1; kind &= 7; s = 100 + kind * 1000; clump_ = 0; size_ = kind == 6 ? .038 : kind < 3 ? .0140 : .0130;
   if (kind == 6) {
     static const float B[7][4] = { { 0, 0, .52f, 1 }, { .75f, .25f, .46f, .78f }, { -.55f, .62f, .44f, .84f }, { -.72f, -.42f, .48f, .68f }, { .28f, -.78f, .42f, .74f }, { 1.12f, -.42f, .30f, .48f }, { -.15f, 1.18f, .30f, .45f } };
     for (i = 0; i < 7; i++) {
